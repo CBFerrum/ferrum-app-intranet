@@ -17,8 +17,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use ferrum_domain::util::{b, id, rows, s, sys};
 use ferrum_kernel::{Ctx, Doc, DocHook, Error, FieldError, HookCtx, Kernel, Result, Tx, notify, with_retry};
-use std::collections::BTreeMap;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -116,7 +116,14 @@ impl DocHook for AnnouncementHook {
         for (i, f) in files.iter().enumerate() {
             let address = s(f, "file").unwrap_or_default();
             let stored = match file_id(address) {
-                Some(id) => sqlx::query_scalar::<_, i64>("select count(*) from file_object where tenant_id = $1 and id = $2").bind(hc.ctx.tenant).bind(id).fetch_one(&mut **hc.tx).await? > 0,
+                Some(id) => {
+                    sqlx::query_scalar::<_, i64>("select count(*) from file_object where tenant_id = $1 and id = $2")
+                        .bind(hc.ctx.tenant)
+                        .bind(id)
+                        .fetch_one(&mut **hc.tx)
+                        .await?
+                        > 0
+                }
                 None => false,
             };
             if !stored {
@@ -135,8 +142,12 @@ impl DocHook for AnnouncementHook {
             let tag = s(tr, "language").unwrap_or_default();
             match language_tag(tag) {
                 None => errors.push(FieldError::new("language", "is not a language tag, such as hi, ar or pt-BR").in_row("translations", i)),
-                Some(l) if own.as_deref() == Some(l.as_str()) => errors.push(FieldError::new("language", format!("{l} is the language it is written in")).in_row("translations", i)),
-                Some(l) if !languages.insert(l.clone()) => errors.push(FieldError::new("language", format!("{l} is translated twice")).in_row("translations", i)),
+                Some(l) if own.as_deref() == Some(l.as_str()) => {
+                    errors.push(FieldError::new("language", format!("{l} is the language it is written in")).in_row("translations", i))
+                }
+                Some(l) if !languages.insert(l.clone()) => {
+                    errors.push(FieldError::new("language", format!("{l} is translated twice")).in_row("translations", i))
+                }
                 Some(_) => {}
             }
         }
@@ -229,7 +240,7 @@ impl DocHook for AnnouncementHook {
                     .and_then(|a| a.params.iter().find(|p| p.name == "symbol"))
                     .map(|p| p.options.clone())
                     .unwrap_or_default();
-                let symbol = s(params, "symbol").map(str::trim).filter(|x| !x.is_empty());
+                let symbol = params.get("symbol").and_then(Value::as_str).map(str::trim).filter(|x| !x.is_empty());
                 if let Some(x) = symbol
                     && !offered.iter().any(|o| o == x)
                 {
@@ -248,10 +259,13 @@ impl DocHook for AnnouncementHook {
                     (Some(i), _) => {
                         all.remove(i);
                     }
-                    (None, Some(x)) => all.push(Doc::from_iter([("user_email".to_string(), json!(me)), ("symbol".to_string(), json!(x)), ("reacted_at".to_string(), now)])),
+                    (None, Some(x)) => {
+                        all.push(Doc::from_iter([("user_email".to_string(), json!(me)), ("symbol".to_string(), json!(x)), ("reacted_at".to_string(), now)]))
+                    }
                     (None, None) => {}
                 }
-                let mine = all.iter().find(|r| s(r, "user_email").is_some_and(|e| e.eq_ignore_ascii_case(&me))).and_then(|r| s(r, "symbol")).map(str::to_string);
+                let mine =
+                    all.iter().find(|r| s(r, "user_email").is_some_and(|e| e.eq_ignore_ascii_case(&me))).and_then(|r| s(r, "symbol")).map(str::to_string);
                 let mut counts: BTreeMap<String, i64> = BTreeMap::new();
                 for r in &all {
                     if let Some(x) = s(r, "symbol") {

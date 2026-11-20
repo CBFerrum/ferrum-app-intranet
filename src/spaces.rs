@@ -90,11 +90,12 @@ impl DocHook for SpaceHook {
 /// Brings the recipients of the announcements published to a space up to date with who is in it now, in `hc`'s
 /// transaction.
 pub(crate) async fn refresh_announcements(hc: &mut HookCtx<'_>, space: Uuid) -> Result<()> {
-    let announcements: Vec<Uuid> = sqlx::query_scalar("select id from e_announcement where tenant_id = $1 and space = $2 and status = 'Published' order by id limit 500")
-        .bind(hc.ctx.tenant)
-        .bind(space)
-        .fetch_all(&mut **hc.tx)
-        .await?;
+    let announcements: Vec<Uuid> =
+        sqlx::query_scalar("select id from e_announcement where tenant_id = $1 and space = $2 and status = 'Published' order by id limit 500")
+            .bind(hc.ctx.tenant)
+            .bind(space)
+            .fetch_all(&mut **hc.tx)
+            .await?;
     for a in announcements {
         let announcement = hc.kernel.get_tx(&sys(hc.ctx), hc.tx, "Announcement", a, true).await?;
         crate::announcements::refresh(hc.kernel, hc.ctx, hc.tx, &announcement).await?;

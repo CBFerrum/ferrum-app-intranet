@@ -46,6 +46,11 @@ pub(crate) fn may_moderate(user: &Ctx, role: Role) -> bool {
     matches!(role, Role::Owner | Role::Editor) || user.has_role("Intranet Editor")
 }
 
+/// What an action was given under `name`, or nothing.
+fn param<'a>(params: &'a Value, name: &str) -> &'a str {
+    params.get(name).and_then(Value::as_str).unwrap_or_default()
+}
+
 /// A post's text: trimmed, 1 to 10000 characters, no control characters but newline and tab.
 fn clean(text: &str, field: &str, most: usize) -> Result<String> {
     let t = text.trim();
@@ -106,7 +111,7 @@ pub(crate) async fn action(hc: &mut HookCtx<'_>, name: &str, doc: &Doc, params: 
                     "you may not write in this space".into()
                 }));
             }
-            let body = clean(s(params, "body").unwrap_or_default(), "body", 10000)?;
+            let body = clean(param(params, "body"), "body", 10000)?;
             let post = hc
                 .kernel
                 .insert_tx(
@@ -126,8 +131,8 @@ pub(crate) async fn action(hc: &mut HookCtx<'_>, name: &str, doc: &Doc, params: 
             json!({"post": post.get("id"), "told": told})
         }
         "remove_post" => {
-            let post: Uuid = s(params, "post").unwrap_or_default().trim().parse().map_err(|_| Error::field("post", "is not a post's id"))?;
-            let reason = clean(s(params, "reason").unwrap_or_default(), "reason", 1000)?;
+            let post: Uuid = param(params, "post").trim().parse().map_err(|_| Error::field("post", "is not a post's id"))?;
+            let reason = clean(param(params, "reason"), "reason", 1000)?;
             let sysctx = sys(hc.ctx);
             let found = hc.kernel.get_tx(&sysctx, hc.tx, "SpacePost", post, true).await.ok().filter(|p| id(p, "space") == Some(space));
             let Some(found) = found else { return Err(Error::field("post", "is not a post of this space")) };
@@ -159,11 +164,12 @@ async fn tell(hc: &mut HookCtx<'_>, space: &Doc, author: &str, body: &str, id: U
     if people.len() > MOST_TOLD {
         return Ok(0);
     }
-    let users: Vec<Uuid> = sqlx::query_scalar("select id from app_user where tenant_id = $1 and is_active and kind = 'member' and lower(email::text) = any($2) order by id")
-        .bind(hc.ctx.tenant)
-        .bind(&people)
-        .fetch_all(&mut **hc.tx)
-        .await?;
+    let users: Vec<Uuid> =
+        sqlx::query_scalar("select id from app_user where tenant_id = $1 and is_active and kind = 'member' and lower(email::text) = any($2) order by id")
+            .bind(hc.ctx.tenant)
+            .bind(&people)
+            .fetch_all(&mut **hc.tx)
+            .await?;
     let name = s(space, "space_name").unwrap_or_default();
     let text: String = body.chars().take(200).collect();
     let mut told = 0;

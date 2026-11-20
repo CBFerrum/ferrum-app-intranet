@@ -118,7 +118,7 @@ async fn posts_of(k: &Kernel, user: &Ctx, spaces: &[(Uuid, Doc)], before: Option
     .fetch_all(&mut *tx)
     .await?;
     // The author's address is a column of its own: asked for with the posts it belongs to.
-    let authors: Vec<(Uuid, Option<String>)> = sqlx::query_as("select id, lower(author) from e_space_post where tenant_id = $1 and id = any($2)")
+    let authors: Vec<(Uuid, Option<String>)> = sqlx::query_as("select id, lower(author::text) from e_space_post where tenant_id = $1 and id = any($2)")
         .bind(user.tenant)
         .bind(rows.iter().map(|r| r.0).collect::<Vec<_>>())
         .fetch_all(&mut *tx)

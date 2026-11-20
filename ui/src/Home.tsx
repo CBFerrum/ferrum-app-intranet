@@ -101,7 +101,7 @@ export function Home() {
                 ))}
                 {q.data.news.length > shownCount ? (
                   <div>
-                    <Button variant="outline" onClick={() => setShownCount(shownCount + PAGE)}>
+                    <Button variant="default" onClick={() => setShownCount(shownCount + PAGE)}>
                       {t("Show more")}
                     </Button>
                   </div>
@@ -112,10 +112,11 @@ export function Home() {
               <div className="flex flex-col gap-3">
                 <WriteBox spaces={writable} onDone={refresh} />
                 {posts.isError ? <LoadFailed error={posts.error} onRetry={() => void posts.refetch()} /> : null}
+                {allPosts.length === 0 && posts.isSuccess ? <p className="text-sm text-muted-foreground">{t("Nothing from your spaces yet")}</p> : null}
                 {allPosts.length > 0 ? <PostList posts={allPosts} showSpace onChanged={refresh} /> : null}
                 {posts.hasNextPage ? (
                   <div>
-                    <Button variant="outline" onClick={() => void posts.fetchNextPage()}>
+                    <Button variant="default" onClick={() => void posts.fetchNextPage()}>
                       {t("Show more")}
                     </Button>
                   </div>
@@ -141,7 +142,7 @@ export function Home() {
                     action={
                       <span className="flex flex-wrap justify-end gap-1">
                         {!mine(s) && s.visibility === "Everyone" ? <Button size="sm" onClick={() => void change(joinSpace(s.id))}>{t("Join")}</Button> : null}
-                        {mine(s) && !owner ? <Button size="sm" variant="outline" onClick={() => void change(leaveSpace(s.id))}>{t("Leave")}</Button> : null}
+                        {mine(s) && !owner ? <Button size="sm" variant="default" onClick={() => void change(leaveSpace(s.id))}>{t("Leave")}</Button> : null}
                         {pages ? <ButtonLink href={`/drive/${encodeURIComponent(String(s.pages_folder))}`}>{t("Pages")}</ButtonLink> : null}
                         {links.map((l) => (
                           <ButtonLink key={l.url} href={l.url ?? ""} target={l.url?.startsWith("/") ? undefined : "_blank"}>

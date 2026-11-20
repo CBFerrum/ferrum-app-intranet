@@ -7,7 +7,7 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-0.2.0-7c3aed?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.0-7c3aed?style=flat-square)](CHANGELOG.md)
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue?style=flat-square)](LICENSE)
 [![Ferrum platform](https://img.shields.io/badge/runs%20on-Ferrum-2f5bea?style=flat-square)](https://github.com/CBFerrum/Ferrum)
 ![Rust](https://img.shields.io/badge/Rust-server-b7410e?style=flat-square&logo=rust)
@@ -37,7 +37,7 @@ Intranet gives a company a news page and a place for each team. Editors post ann
 
 | | |
 |---|---|
-| 📦 Version | `0.2.0` |
+| 📦 Version | `0.3.0` |
 | 🧱 Kind | Own interface at `/intranet/` |
 | 🗃️ What it adds | 2 entities (Announcement, Space) and 4 child tables (Member, Link, Recipient, Acknowledgement) in the `intranet` package |
 | 👥 Roles | 2: Intranet Editor, Intranet Member |
@@ -106,8 +106,8 @@ Intranet gives a company a news page and a place for each team. Editors post ann
 - **Announcement.** A title (up to 200 characters), a Markdown body (up to 50,000), an optional space, whether it is pinned, whether it asks to be acknowledged, and an expiry day.
 - **Draft, Published, Archived.** A draft can be edited freely. Publishing asks first ("Once published it stays as it is").
 - **Publish** (Intranet Editor). It goes to everyone, or to the members of a members-only space as they are at that moment, kept on it as its recipients. The audience is set from the space (Everyone or Space members) and cannot be edited by hand. A space that is not active cannot be posted to.
-- **Told in the app.** Everyone it goes to gets an in-app notification titled "Announcement: …". An announcement for everyone notifies every active person.
-- **Stays as posted.** After publishing, the title, body, space and acknowledgement request are read-only. Only whether it is pinned and its expiry day can change.
+- **Told in the app.** Those it goes to, and who may open it, are notified under the kind *Announcements meant for you*, in the bar and the daily digest unless they chose email or push or off for it, with the announcement's own title.
+- **Stays as posted.** After publishing or scheduling, the title, body, space, audience rules, language, translations, files and acknowledgement request are read-only. Only whether it is pinned and its expiry day can change.
 - **Archive.** Takes a published announcement off the news, after a confirmation. It is not published again.
 - **Acknowledge.** A reader who may read it acknowledges once. The time is kept; a second try answers with when the first was. Acknowledgements are only a person's, never a service's.
 - **Expiry.** Upkeep archives an announcement the day after it expires, in the workspace's time zone.
@@ -246,6 +246,7 @@ Notes: 🟡 for Ferrum means a part is there: pages are Docs documents in a fold
 
 ### ✅ Recently shipped
 
+- [x] **0.3.0** Own notification kind with the daily digest, personal data declared, contracts, search; scheduled publishing; audiences by role and group kept current; reactions and comments; posts, joining and a feed in spaces; a space's page with its Drive pages; files and translations on announcements.
 - [x] **0.2.0** Upkeep runs one workspace at a time, on whichever replica is free; needs Ferrum 0.4.0.
 - [x] **0.1.15** Rebuilt on Ferrum-Frontend 06bd1a2 (its start kept); a published announcement's fixed fields refuse a change with a message again.
 - [x] **0.1.14** Rebuilt on the tuned design system: better menu icons, a lighter first page, a visible scroll cue, cleaner print.
@@ -326,3 +327,8 @@ Issues and pull requests are welcome at [github.com/CBFerrum/ferrum-app-intranet
 <sub>Part of <a href="https://github.com/CBFerrum/Ferrum">Ferrum</a>, the open business platform · Made with 🦀 Rust and 🐘 PostgreSQL</sub>
 
 </div>
+
+
+## 🧾 Your data
+
+The package declares where it keeps people's addresses (`personal_data`): a space's owner and members, who published, scheduled or was told of an announcement, who reacted, and a post's author and remover. An erasure takes them from all of these. Who acknowledged an announcement is kept, as the organization's proof that a notice was read.

@@ -10,7 +10,7 @@ import { useMe } from "@ferrum/records";
 import { getPosts, joinSpace, keys, leaveSpace } from "./api";
 import { linkOk, type Row } from "./feed";
 import { mayWrite, PostList, WriteBox } from "./Posts";
-import { crumbsFrom, filterPages, sortPages, type DriveListing } from "./space";
+import { crumbsFrom, filterPages, sortPages, type DriveListing } from "./pages";
 
 const MOST_PEOPLE = 50;
 const when = (at: string | null) => (at ? formatMoment(at, { day: "numeric", month: "short" }) : "");
@@ -32,6 +32,8 @@ export function Pages({ folder, canEdit, recordId }: { folder: string | null; ca
     queryKey: ["intranet", "pages", mine.data, at],
     enabled: !!mine.data && !!folder,
     retry: false,
+    // A folder Drive refused is not asked again by opening the page again: it says whom to ask.
+    retryOnMount: false,
     queryFn: () => api.post<DriveListing>(docPath("DriveSpace", mine.data!, "actions", "list_folder"), { folder: at, limit: 200 }),
   });
   if (!folder) {
@@ -150,7 +152,7 @@ export function SpaceRoute() {
             {s.visibility === "Members" ? <Badge tone="neutral">{t("Members")}</Badge> : null}
             <Badge tone="neutral">{`${people.length} ${t("people")}`}</Badge>
             {!isMember && s.visibility === "Everyone" ? <Button size="sm" onClick={() => void change(joinSpace(id))}>{t("Join")}</Button> : null}
-            {isMember && !owner ? <Button size="sm" variant="outline" onClick={() => void change(leaveSpace(id))}>{t("Leave")}</Button> : null}
+            {isMember && !owner ? <Button size="sm" variant="default" onClick={() => void change(leaveSpace(id))}>{t("Leave")}</Button> : null}
             {editor ? <ButtonLink to={`/e/IntranetSpace/${id}`}>{t("Open the space")}</ButtonLink> : null}
           </span>
         }
@@ -164,7 +166,7 @@ export function SpaceRoute() {
             {posts.isError ? <LoadFailed error={posts.error} onRetry={() => void posts.refetch()} /> : null}
             {posts.isSuccess && all.length === 0 ? <p className="text-sm text-muted-foreground">{t("Nothing from your spaces yet")}</p> : null}
             {all.length > 0 ? <PostList posts={all} spaceId={id} onChanged={refresh} /> : null}
-            {posts.hasNextPage ? <div><Button variant="outline" onClick={() => void posts.fetchNextPage()}>{t("Show more")}</Button></div> : null}
+            {posts.hasNextPage ? <div><Button variant="default" onClick={() => void posts.fetchNextPage()}>{t("Show more")}</Button></div> : null}
           </div>
         }
         aside={

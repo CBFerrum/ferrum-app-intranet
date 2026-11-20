@@ -76,7 +76,7 @@ export function Reactions({ a, email, offered, onChanged }: { a: Row; email: str
   return (
     <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("Reactions")}>
       {counts(rows, offered).map(([symbol, n]) => (
-        <Button key={symbol} size="sm" variant={symbol === own ? "default" : "outline"} aria-pressed={symbol === own} disabled={send.isPending} onClick={() => send.mutate(symbol === own ? "" : symbol)}>
+        <Button key={symbol} size="sm" variant={symbol === own ? "primary" : "default"} aria-pressed={symbol === own} disabled={send.isPending} onClick={() => send.mutate(symbol === own ? "" : symbol)}>
           <span aria-hidden="true">{symbol}</span> {n}
           <span className="sr-only">{t("React with")} {symbol}, {n}</span>
         </Button>

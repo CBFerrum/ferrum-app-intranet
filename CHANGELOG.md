@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0
+
+Needs Ferrum 0.4.0 and a platform with the gate's contracts. New entities and fields only; an existing workspace's announcements and spaces open as before (nothing is scheduled, no rules, no files, no translations; a space reads as letting members post). `ui/dist` rebuilt.
+
+- **Your data.** The package declares where it keeps people's addresses: spaces' owners and members, who published, scheduled or was told of an announcement, who reacted, and members' posts. An erasure takes them. Who acknowledged an announcement stays, as the organization's proof that a notice was read.
+- **Announcements are a kind of notification of their own** (`intranet.announcement`): in the bar and the daily digest unless a person chose otherwise for them alone, with the announcement's own title (no sentence is written in code). Only people who may open the announcement are told.
+- **Contracts.** Every action says what it returns and what done means: publish, archive, acknowledge, schedule, unschedule, audience check, react, and a space's join, leave, post and remove post.
+- **Search** finds an announcement by its text and a space by its description, for those who may read them.
+- **Scheduled publishing.** A draft with a time is scheduled; the upkeep publishes it once at its time, as the person who scheduled it. A space switched off meanwhile sends it back to a draft with the reason.
+- **Audiences by role and group,** kept current: people who join the space, role or group gain the announcement and are told; people who leave lose it, at the next upkeep, and at once when a space's people change. Only active members of the workspace match.
+- **Reactions and comments** on the news (the platform's comments), one reaction a person.
+- **Members post in spaces,** join open spaces and leave, and read a feed of their spaces; a space can let only its owner and editors write. Removed posts stay, with who removed them and why.
+- **A space has a page:** its posts, links and people, and its pages listed from Drive and opened in Docs.
+- **Pictures, files and video** on an announcement; **translations** shown in the reader's language with the original a press away.
+
 ## 0.2.0
 
 Needs Ferrum 0.4.0 (apps' upkeep runs one workspace at a time, on whichever replica is free). No database or interface change.

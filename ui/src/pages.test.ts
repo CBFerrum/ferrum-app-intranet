@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { crumbsFrom, filterPages, sortPages, type DriveItem } from "./space";
+import { crumbsFrom, filterPages, sortPages, type DriveItem } from "./pages";
 
 const item = (name: string, kind: "file" | "folder" = "file"): DriveItem => ({ id: name, kind, name, file_type: null, modified_at: null, modified_by: null, permission: "view" });
 

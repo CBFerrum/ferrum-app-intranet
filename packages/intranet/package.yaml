@@ -1,5 +1,5 @@
 package: intranet
-version: 0.1.0
+version: 0.2.0
 label: Intranet
 description: "Spaces for teams with their pages and links, and announcements to everyone or a space's members, acknowledged where asked"
 depends: [core]
@@ -26,3 +26,12 @@ roles:
       # Spaces open to everyone, and members-only ones to their owner and members.
       - {entity: IntranetSpace, read: true, where: {visibility: Everyone}}
       - {entity: IntranetSpace, read: true, if_owner: true}
+
+# Where the app keeps people's addresses. An erasure takes them from spaces and from who published or was told of an
+# announcement; who acknowledged one stays, as the organization's proof that a notice was read.
+personal_data:
+  - {entity: IntranetSpace, match: owner, erase: [owner]}
+  - {entity: IntranetSpace, match: members.user_email, erase: [members]}
+  - {entity: Announcement, match: published_by, erase: [published_by]}
+  - {entity: Announcement, match: recipients.user_email, erase: [recipients]}
+  - {entity: Announcement, match: acknowledgements.user_email, erase: [], retain: "the organization's proof that a notice was read"}

@@ -6,6 +6,8 @@
 //! * Published, it stays as it was posted: only whether it is pinned and when it expires change.
 //!   Archived by hand, or the day after it expires.
 //! * One that asks is acknowledged by each reader once, with when.
+//! * Those told are the people who may open it: each is checked as themselves, so a notification never
+//!   carries the title of something its reader cannot read.
 
 use async_trait::async_trait;
 use chrono::Utc;
@@ -13,6 +15,10 @@ use ferrum_domain::util::{b, id, rows, s, sys};
 use ferrum_kernel::{Ctx, Doc, DocHook, Error, HookCtx, Kernel, Result, Tx, notify};
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+/// The kind of an announcement's notification (`app.yaml`, `shell.notification`): in the bar and the daily digest
+/// unless the person chose otherwise for announcements alone.
+const KIND: &str = "intranet.announcement";
 
 /// What a published announcement keeps as it was posted.
 const POSTED: &[&str] = &["title", "body", "space", "needs_acknowledgement"];
@@ -111,28 +117,42 @@ async fn publish(hc: &mut HookCtx<'_>, doc: &Doc, announcement: Uuid) -> Result<
     hc.kernel.set_values_tx(&ctx, hc.tx, "Announcement", announcement, v).await?;
     let rows: Vec<Doc> = recipients.iter().map(|e| Doc::from_iter([("user_email".to_string(), json!(e))])).collect();
     hc.kernel.set_child_rows_tx(&ctx, hc.tx, "Announcement", "recipients", announcement, rows).await?;
-    let title = format!("Announcement: {}", s(doc, "title").unwrap_or_default());
-    let told = tell(hc.tx, hc.ctx.tenant, (audience == "Space members").then_some(recipients.as_slice()), &title, announcement).await?;
+    let told = tell(hc, (audience == "Space members").then_some(recipients.as_slice()), s(doc, "title").unwrap_or_default(), announcement).await?;
     Ok(json!({"status": "Published", "audience": audience, "recipients": recipients.len(), "told": told}))
 }
 
-/// In-app notifications for the active people an announcement goes to: those with these
-/// addresses, or everyone. Returns how many were told.
-async fn tell(tx: &mut Tx, tenant: Uuid, only: Option<&[String]>, title: &str, announcement: Uuid) -> Result<usize> {
+/// Notifications for the active members an announcement goes to (those with these addresses, or everyone) who may
+/// open it, each as they chose to receive them. Returns how many were told: not those who turned the kind off.
+// ponytail: each person's rights are loaded and the record opened as them, in this transaction (the platform's own
+// check for who may be told of a comment); a list of readers kept in SQL if a workspace has tens of thousands.
+async fn tell(hc: &mut HookCtx<'_>, only: Option<&[String]>, title: &str, announcement: Uuid) -> Result<usize> {
+    let tenant = hc.ctx.tenant;
     let users: Vec<Uuid> = match only {
         Some(emails) => {
-            sqlx::query_scalar("select id from app_user where tenant_id = $1 and is_active and lower(email::text) = any($2) order by id")
+            sqlx::query_scalar("select id from app_user where tenant_id = $1 and is_active and kind = 'member' and lower(email::text) = any($2) order by id")
                 .bind(tenant)
                 .bind(emails)
-                .fetch_all(&mut **tx)
+                .fetch_all(&mut **hc.tx)
                 .await?
         }
-        None => sqlx::query_scalar("select id from app_user where tenant_id = $1 and is_active order by id").bind(tenant).fetch_all(&mut **tx).await?,
+        None => {
+            sqlx::query_scalar("select id from app_user where tenant_id = $1 and is_active and kind = 'member' order by id")
+                .bind(tenant)
+                .fetch_all(&mut **hc.tx)
+                .await?
+        }
     };
-    for user in &users {
-        notify::send(tx, tenant, *user, title, None, Some("Announcement"), Some(announcement)).await?;
+    let mut told = 0;
+    for user in users {
+        let Ok(person) = hc.kernel.load_ctx(tenant, user, None, hc.ctx.request_id.clone()).await else { continue };
+        if hc.kernel.get_tx(&person, hc.tx, "Announcement", announcement, false).await.is_err() {
+            continue;
+        }
+        if notify::send_kind(hc.tx, tenant, user, KIND, "digest", title, None, Some("Announcement"), Some(announcement)).await?.is_some() {
+            told += 1;
+        }
     }
-    Ok(users.len())
+    Ok(told)
 }
 
 /// Archives the published announcements whose last day has passed in the workspace's time zone.

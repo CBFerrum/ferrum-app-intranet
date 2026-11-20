@@ -59,6 +59,9 @@ mod tests {
     fn the_interface_is_a_release_the_platform_takes() {
         let m = ferrum_apps::AppManifest::parse(MANIFEST).expect("app.yaml");
         assert_eq!(m.routes(), vec![("intranet".to_string(), vec![])]);
+        // Announcements are a kind of notification of their own, in the bar and the daily digest unless chosen otherwise.
+        let kinds = &m.contributes["shell.notification"];
+        assert_eq!((kinds[0]["id"].clone(), kinds[0]["default"].clone()), (serde_json::json!("announcement"), serde_json::json!(["inapp", "digest"])));
         let files = UI.iter().map(|(p, b)| (p.to_string(), b.to_vec())).collect();
         let ui = ferrum_apps::ui::prepare("intranet", files).expect("ui/dist is an interface release");
         assert!(UI.iter().any(|(p, _)| *p == "index.html") && !UI.iter().any(|(p, _)| p.starts_with('.')), "{}", ui.digest);

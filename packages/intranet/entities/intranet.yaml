@@ -20,6 +20,7 @@
   title_field: space_name
   description: "A team's or a topic's place: who is in it, its pages (a Drive folder, written in Docs) and its links. A members-only space, and what is announced in it, is seen by its owner and members."
   owner_fields: [owner, members.user_email]
+  search_fields: [description]
   fields:
     - {name: space_name, type: data, required: true, unique: true, in_list: true, label: Name, max_length: 140}
     - {name: description, type: text, max_length: 2000}
@@ -52,6 +53,7 @@
   title_field: title
   description: "News for everyone, or for a space's members. Published, it stays as it was posted, and those it asks acknowledge it once; archived after the day it expires."
   owner_fields: [recipients.user_email]
+  search_fields: [body]
   fields:
     - {name: title, type: data, required: true, in_list: true, max_length: 200, read_only_if: "doc.status == 'Published' || doc.status == 'Archived'", read_only_message: "A published announcement stays as it was posted; archive it and post another"}
     - {name: body, type: markdown, required: true, max_length: 50000, read_only_if: "doc.status == 'Published' || doc.status == 'Archived'", read_only_message: "A published announcement stays as it was posted; archive it and post another"}
@@ -67,6 +69,29 @@
     - {name: acknowledgements, type: table, of: AnnouncementAck, read_only: true, no_copy: true}
   list: {columns: [title, space, audience, status, pinned, published_at], sort: published_at desc}
   actions:
-    - {name: publish, label: Publish, permission: write, condition: "doc.status == 'Draft'", confirm: "Publish this announcement? Once published it stays as it is."}
-    - {name: archive, label: Archive, permission: write, condition: "doc.status == 'Published'", confirm: "Archive this announcement? It leaves the news, and is not published again."}
-    - {name: acknowledge, label: Acknowledge, permission: read, condition: "doc.status == 'Published' && doc.needs_acknowledgement"}
+    - name: publish
+      label: Publish
+      permission: write
+      condition: "doc.status == 'Draft'"
+      confirm: "Publish this announcement? Once published it stays as it is."
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {status: {type: string}, audience: {type: string}, recipients: {type: integer}, told: {type: integer}}}
+        completion: "The announcement is Published to its audience and every active person of that audience who may read it has a notification of kind intranet.announcement, kept as they chose to receive it; emails and pushes leave after the commit and their delivery is not confirmed"
+    - name: archive
+      label: Archive
+      permission: write
+      condition: "doc.status == 'Published'"
+      confirm: "Archive this announcement? It leaves the news, and is not published again."
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {status: {type: string}}}
+        completion: "The announcement is Archived and no longer in anyone's news"
+    - name: acknowledge
+      label: Acknowledge
+      permission: read
+      condition: "doc.status == 'Published' && doc.needs_acknowledgement"
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {acknowledged_at: {type: string}, already: {type: boolean}}}
+        completion: "The caller's acknowledgement is on the announcement once, with when; already is true when it was there before"

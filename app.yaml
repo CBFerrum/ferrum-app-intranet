@@ -28,6 +28,8 @@ contributes:
     - {id: intranet, package: intranet, path: "intranet/e/{entity}/{id}", list: "intranet/e/{entity}"}
   shell.create:
     - {id: announcement, label: Announcement, path: intranet/e/Announcement/new, entity: Announcement}
+  shell.notification:
+    - {id: announcement, label: Announcements meant for you, default: [inapp, digest]}
   # What the assistant should know in Intranet's pages, and what it suggests asking there.
   shell.assistant:
     - id: intranet

@@ -35,3 +35,4 @@ personal_data:
   - {entity: Announcement, match: published_by, erase: [published_by]}
   - {entity: Announcement, match: recipients.user_email, erase: [recipients]}
   - {entity: Announcement, match: acknowledgements.user_email, erase: [], retain: "the organization's proof that a notice was read"}
+  - {entity: Announcement, match: scheduled_by, erase: [scheduled_by]}

@@ -41,14 +41,22 @@ pub fn reports() -> Vec<Arc<dyn ReportSource>> {
 }
 
 /// One workspace's upkeep, which the platform runs about once a minute where Intranet is installed, on whichever replica
-/// is free, and may run again: announcements past the day they expire are archived.
+/// is free, and may run again: announcements past the day they expire are archived, scheduled ones whose time has come
+/// are published, and the recipients of targeted ones are brought up to date.
 pub async fn maintenance(k: &Kernel, tenant: Uuid) -> Result<()> {
+    maintenance_at(k, tenant, chrono::Utc::now()).await
+}
+
+/// [`maintenance`] as of `at`: a scheduled announcement is published when its time is not after `at`.
+pub async fn maintenance_at(k: &Kernel, tenant: Uuid, at: chrono::DateTime<chrono::Utc>) -> Result<()> {
     let schema = k.registry.schema(tenant).await?;
     let ctx = Ctx::system(tenant, schema);
     let mut tx = k.db.tenant_tx(tenant).await?;
     announcements::archive_expired(k, &ctx, &mut tx).await?;
     tx.commit().await?;
-    Ok(())
+    let published = announcements::publish_due(k, &ctx, at).await;
+    let refreshed = announcements::refresh_live(k, &ctx).await;
+    published.map(|_| ()).and(refreshed)
 }
 
 #[cfg(test)]

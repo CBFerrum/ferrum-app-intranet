@@ -4,7 +4,7 @@
 //! folder's id.
 
 use async_trait::async_trait;
-use ferrum_domain::util::{rows, s};
+use ferrum_domain::util::{b, id, rows, s, sys};
 use ferrum_kernel::{Doc, DocHook, Error, FieldError, HookCtx, Result};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -48,6 +48,33 @@ impl DocHook for SpaceHook {
             .collect();
         if doc.contains_key("members") {
             doc.insert("members".into(), Value::Array(members));
+        }
+        Ok(())
+    }
+
+    /// When who is in a space changes (its owner, its members, or whether it is open to everyone), the announcements
+    /// published to it follow at once, in this transaction: people who joined gain them, people who left lose them.
+    // ponytail: at most 500 announcements of a space here; the upkeep carries on with any more.
+    async fn after_save(&self, hc: &mut HookCtx<'_>, doc: &Doc, old: Option<&Doc>) -> Result<()> {
+        let Some(old) = old else { return Ok(()) };
+        let people = |d: &Doc| -> Vec<String> { rows(d, "members").iter().filter_map(|m| s(m, "user_email").map(str::to_lowercase)).collect() };
+        if s(old, "owner") == s(doc, "owner")
+            && s(old, "visibility") == s(doc, "visibility")
+            && people(old) == people(doc)
+            && b(old, "active") == b(doc, "active")
+        {
+            return Ok(());
+        }
+        let Some(space) = id(doc, "id") else { return Ok(()) };
+        let announcements: Vec<Uuid> =
+            sqlx::query_scalar("select id from e_announcement where tenant_id = $1 and space = $2 and status = 'Published' order by id limit 500")
+                .bind(hc.ctx.tenant)
+                .bind(space)
+                .fetch_all(&mut **hc.tx)
+                .await?;
+        for a in announcements {
+            let announcement = hc.kernel.get_tx(&sys(hc.ctx), hc.tx, "Announcement", a, true).await?;
+            crate::announcements::refresh(hc.kernel, hc.ctx, hc.tx, &announcement).await?;
         }
         Ok(())
     }

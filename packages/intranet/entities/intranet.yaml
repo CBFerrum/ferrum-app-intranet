@@ -108,8 +108,8 @@
   label: Audience Rule
   kind: child
   fields:
-    - {name: kind, type: select, options: [Role, Group], required: true, in_list: true}
-    - {name: value, type: data, required: true, max_length: 200, in_list: true, description: "The role's or the group's name"}
+    - {name: kind, type: select, options: [Role, Group, Department, Branch, Designation], required: true, in_list: true}
+    - {name: value, type: data, required: true, max_length: 200, in_list: true, description: "The role's, group's, department's, place's or designation's name; the last three need the Intranet and People connector"}
 
 - name: AnnouncementReaction
   label: Reaction

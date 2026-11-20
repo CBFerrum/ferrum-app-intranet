@@ -9,6 +9,7 @@ import { keys } from "./api";
 import { Card, Files, Thread } from "./Card";
 import type { Row } from "./feed";
 import { Home } from "./Home";
+import { directoryKey, PeopleRoute } from "./People";
 import { Pages, SpaceRoute } from "./Space";
 
 const draw = (path: string, route: string, element: React.ReactElement, fill: (qc: QueryClient) => void = () => {}) => {
@@ -173,5 +174,20 @@ describe("a space's page", () => {
     const render = (canEdit: boolean) => draw("/", "/", <Pages folder={null} canEdit={canEdit} recordId="s1" />);
     expect(render(true)).toContain("Give this space a Drive folder for its pages");
     expect(render(false)).not.toContain("Drive folder");
+  });
+});
+
+describe("the people page", () => {
+  const dir = { available: true, truncated: false, people: [{ name: "Ana Rao", designation: "Engineer", department: "Sales", branch: "Pune", manager: "Lead", email: "ana@acme.test" }, { name: "Ben Okafor", designation: "Analyst", department: "Support", branch: "Delhi", manager: null, email: "ben@acme.test" }] };
+
+  it("lists and filters", () => {
+    const html = draw("/people", "/people", <PeopleRoute />, (qc) => qc.setQueryData(directoryKey("", "", ""), dir));
+    for (const text of ["Ana Rao", "Engineer · Sales · Pune", "Reports to Lead", 'href="mailto:ana%40acme.test"', "Search by name", "<option>Support</option>", "<option>Delhi</option>"]) expect(html).toContain(text);
+  });
+
+  it("says when it is not available", () => {
+    const html = draw("/people", "/people", <PeopleRoute />, (qc) => qc.setQueryData(directoryKey("", "", ""), { available: false, people: [], truncated: false }));
+    expect(html).toContain("The directory needs People");
+    expect(html).not.toContain("Search by name");
   });
 });

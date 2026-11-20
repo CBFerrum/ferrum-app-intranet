@@ -1,0 +1,1 @@
+import{c as t,v as a}from"./index-Bd0Wfr4k.js";function l(e,n){const[u,c]=t.useState(!1);return t.useEffect(()=>{let s=!0;return a().canIntent(e,n).then(f=>s&&c(f)).catch(()=>{}),()=>{s=!1}},[e,n]),u}function o(e){t.useEffect(()=>{e&&a().title(e)},[e])}export{o as a,l as u};

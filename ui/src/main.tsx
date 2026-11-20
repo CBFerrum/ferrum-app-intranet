@@ -50,6 +50,7 @@ const router = createBrowserRouter(
       hydrateFallbackElement: <ListSkeleton />,
       children: [
         { index: true, lazy: () => import("./Home").then((m) => ({ Component: m.Home })) },
+        { path: "people", lazy: () => import("./People").then((m) => ({ Component: m.PeopleRoute })) },
         { path: "space/:id", lazy: () => import("./Space").then((m) => ({ Component: m.SpaceRoute })) },
         { path: "e/:entity", lazy: page("ListView") },
         { path: "e/:entity/:id", lazy: page("FormView") },

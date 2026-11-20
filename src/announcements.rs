@@ -18,8 +18,7 @@ use chrono::{DateTime, Duration, Utc};
 use ferrum_domain::util::{b, id, rows, s, sys};
 use ferrum_kernel::{Ctx, Doc, DocHook, Error, FieldError, HookCtx, Kernel, Result, Tx, notify, with_retry};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
 /// The kind of an announcement's notification (`app.yaml`, `shell.notification`): in the bar and the daily digest
@@ -157,6 +156,14 @@ impl DocHook for AnnouncementHook {
         let rules = rows(doc, "audience_rules");
         if id(doc, "space").is_some() && !rules.is_empty() {
             errors.push(FieldError::new("audience_rules", "Choose a space or audience rules, not both"));
+        }
+        if rules.iter().any(|r| ["Department", "Branch", "Designation"].contains(&s(r, "kind").unwrap_or_default())) && !crate::people::available(hc.ctx) {
+            errors.push(FieldError::new("audience_rules", "audiences by department, place or designation need the Intranet and People connector"));
+        }
+        for kind in ["Department", "Branch", "Designation"] {
+            if rules.iter().filter(|r| s(r, "kind") == Some(kind)).count() > 1 {
+                errors.push(FieldError::new("audience_rules", format!("name one {} at most: a person is in one", kind.to_lowercase())));
+            }
         }
         for (i, r) in rules.iter().enumerate() {
             if s(r, "value").is_none_or(|v| v.trim().is_empty()) {
@@ -355,32 +362,49 @@ pub(crate) async fn audience_of(k: &Kernel, ctx: &Ctx, tx: &mut Tx, doc: &Doc) -
     if rules.is_empty() {
         return Ok(("Everyone", None));
     }
-    Ok(("Matching people", Some(matching(tx, ctx.tenant, &rules).await?)))
+    Ok(("Matching people", Some(matching(k, ctx, tx, &rules).await?)))
 }
 
-/// The active members of the workspace who meet every rule (a role or a group, by its name). Portal people, guests
-/// and service accounts are never matched.
-async fn matching(tx: &mut Tx, tenant: Uuid, rules: &[(String, String)]) -> Result<Vec<String>> {
+/// The active members of the workspace who meet every rule: a role or a group by its name, a department, a place or a
+/// designation as People (HR) says (through its operation, when the connector is installed: else it is refused).
+/// Portal people, guests and service accounts are never matched.
+async fn matching(k: &Kernel, ctx: &Ctx, tx: &mut Tx, rules: &[(String, String)]) -> Result<Vec<String>> {
     let mut qb = sqlx::QueryBuilder::new("select lower(u.email::text) from app_user u where u.is_active and u.kind = 'member' and u.tenant_id = ");
-    qb.push_bind(tenant);
+    qb.push_bind(ctx.tenant);
+    let mut hr = serde_json::Map::new();
     for (kind, value) in rules {
-        if kind == "Role" {
-            qb.push(" and exists (select 1 from user_role r where r.tenant_id = u.tenant_id and r.user_id = u.id and r.role = ")
+        match kind.as_str() {
+            "Role" => {
+                qb.push(" and exists (select 1 from user_role r where r.tenant_id = u.tenant_id and r.user_id = u.id and r.role = ")
+                    .push_bind(value.clone())
+                    .push(")");
+            }
+            "Group" => {
+                qb.push(
+                    " and exists (select 1 from scim_group_member m join scim_group g on g.tenant_id = m.tenant_id and g.id = m.group_id \
+                     where m.tenant_id = u.tenant_id and m.user_id = u.id and g.display_name = ",
+                )
                 .push_bind(value.clone())
                 .push(")");
-        } else {
-            qb.push(
-                " and exists (select 1 from scim_group_member m join scim_group g on g.tenant_id = m.tenant_id and g.id = m.group_id \
-                 where m.tenant_id = u.tenant_id and m.user_id = u.id and g.display_name = ",
-            )
-            .push_bind(value.clone())
-            .push(")");
+            }
+            other => {
+                hr.insert(other.to_lowercase(), json!(value));
+            }
         }
     }
     qb.push(" order by 1 limit ").push_bind(MOST_PEOPLE + 1);
-    let people: Vec<String> = qb.build_query_scalar().fetch_all(&mut **tx).await?;
+    let mut people: Vec<String> = qb.build_query_scalar().fetch_all(&mut **tx).await?;
     if people.len() as i64 > MOST_PEOPLE {
         return Err(Error::invalid(format!("this audience is more than {MOST_PEOPLE} people: send it to everyone")));
+    }
+    if !hr.is_empty() {
+        hr.insert("limit".into(), json!(5000));
+        let found = crate::people::people(k, ctx, tx, Value::Object(hr)).await?;
+        let Some(found) = found else {
+            return Err(Error::invalid("audiences by department, place or designation need the Intranet and People connector"));
+        };
+        let theirs: HashSet<String> = found.iter().filter_map(|p| p.get("user").and_then(Value::as_str).map(str::to_lowercase)).collect();
+        people.retain(|p| theirs.contains(p));
     }
     Ok(people)
 }

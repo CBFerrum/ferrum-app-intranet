@@ -62,6 +62,7 @@ impl Site for IntranetSite {
                 let (posts, next) = posts_of(k, user, &spaces, before, limit).await?;
                 json!({"posts": posts, "next": next})
             }
+            ["people"] => directory(k, user, &req).await?,
             _ => return Err(Error::NotFound("route".into())),
         };
         let mut r = SiteResponse::json(200, &body);
@@ -148,4 +149,39 @@ async fn posts_of(k: &Kernel, user: &Ctx, spaces: &[(Uuid, Doc)], before: Option
         }));
     }
     Ok((out, if more { last } else { None }))
+}
+
+/// The directory: People's employees, for the workspace's members only. `available` is false where the connector is not
+/// installed. The sign-in address of a person is never sent; the work address is.
+async fn directory(k: &Kernel, user: &Ctx, req: &SiteRequest) -> Result<Value> {
+    if user.outside {
+        return Err(Error::Forbidden("the directory is for the workspace's members".into()));
+    }
+    if !crate::people::available(user) {
+        return Ok(json!({"available": false, "people": [], "truncated": false}));
+    }
+    let text = |k: &str| req.query.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    let q = text("q");
+    if q.as_ref().is_some_and(|q| q.chars().count() > 100) {
+        return Err(Error::field("q", "is at most 100 characters"));
+    }
+    let mut filter = serde_json::Map::new();
+    for key in ["q", "department", "branch"] {
+        if let Some(v) = text(key) {
+            filter.insert(key.into(), json!(v));
+        }
+    }
+    filter.insert("limit".into(), json!(crate::people::MOST + 1));
+    let mut tx = k.db.tenant_tx(user.tenant).await?;
+    let found = crate::people::people(k, user, &mut tx, Value::Object(filter)).await;
+    tx.commit().await?;
+    let mut found = found?.unwrap_or_default();
+    found.sort_by_key(|p| p.get("name").and_then(Value::as_str).unwrap_or_default().to_lowercase());
+    let truncated = found.len() > crate::people::MOST;
+    let shown: Vec<Value> = found
+        .into_iter()
+        .take(crate::people::MOST)
+        .map(|p| json!({"name": p.get("name"), "designation": p.get("designation"), "department": p.get("department"), "branch": p.get("branch"), "manager": p.get("manager"), "email": p.get("email")}))
+        .collect();
+    Ok(json!({"available": true, "people": shown, "truncated": truncated}))
 }

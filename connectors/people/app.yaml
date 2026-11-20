@@ -1,0 +1,16 @@
+# Intranet's link with People: the directory inside Intranet, and announcements for a department, a place or a
+# designation. Offered where both are installed.
+id: intranet-people
+name: Intranet People
+version: 0.1.0
+publisher: cbferrum
+summary: The people directory in Intranet, and announcements for a department, a place or a designation
+categories: [productivity, hr]
+license: AGPL-3.0-only
+homepage: https://github.com/CBFerrum/ferrum-app-intranet
+support: https://github.com/CBFerrum/ferrum-app-intranet/issues
+runtime: native
+platform: ">=0.4.0, <0.5"
+requires: {intranet: ">=0.3", hr: ">=0"}
+packages: [intranet_people]
+uninstall: ask

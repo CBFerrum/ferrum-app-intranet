@@ -69,7 +69,19 @@ export function Home() {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next ?? undefined,
   });
-  const head = <PageHead title={t("Intranet")} actions={<ButtonLink to="/e/Announcement">{t("All announcements")}</ButtonLink>} />;
+  // A link to the directory only where People is connected: the first question says.
+  const directory = useQuery({ queryKey: ["intranet", "people", "", "", ""], queryFn: () => api.get<{ available: boolean }>("/api/app/intranet/people", { limit: 1 }) });
+  const head = (
+    <PageHead
+      title={t("Intranet")}
+      actions={
+        <span className="flex gap-1">
+          {directory.data?.available ? <ButtonLink to="/people">{t("People")}</ButtonLink> : null}
+          <ButtonLink to="/e/Announcement">{t("All announcements")}</ButtonLink>
+        </span>
+      }
+    />
+  );
   if (q.isPending) return <PageStack>{head}<HomeSkeleton queues={2} /></PageStack>;
   if (q.isError) return <PageStack>{head}<LoadFailed error={q.error} onRetry={() => void q.refetch()} /></PageStack>;
 

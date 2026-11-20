@@ -15,6 +15,7 @@ mod announcements;
 mod community;
 mod keys;
 mod newsletter;
+mod people;
 mod site;
 mod spaces;
 
@@ -52,6 +53,10 @@ pub fn register(hooks: &mut HookRegistry) {
 /// The manifest of the connector app with Campaigns (`connectors/campaigns/app.yaml`): its package is
 /// `intranet_campaigns`, its code this crate's. It ships with Intranet.
 pub const CAMPAIGNS_CONNECTOR_MANIFEST: &str = include_str!("../connectors/campaigns/app.yaml");
+
+/// The manifest of the connector app with People (`connectors/people/app.yaml`): its package is `intranet_people`, its
+/// code this crate's. It ships with Intranet.
+pub const PEOPLE_CONNECTOR_MANIFEST: &str = include_str!("../connectors/people/app.yaml");
 
 /// This app's reports: none of its own yet.
 pub fn reports() -> Vec<Arc<dyn ReportSource>> {

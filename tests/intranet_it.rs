@@ -94,16 +94,25 @@ fn a_company_intranet() {
 
 /// A reset database with the platform, Intranet and one workspace `slug` whose administrator is admin@acme.test.
 async fn boot(slug: &str) -> T {
-    boot_with(slug, false).await
+    boot_with(slug, &[]).await
 }
 
 /// [`boot`], with the newsletter connector installed and a stand-in for Campaigns' topic when `newsletter`.
-async fn boot_with(slug: &str, newsletter: bool) -> T {
+async fn boot_with(slug: &str, extras: &[&str]) -> T {
+    let (newsletter, people) = (extras.contains(&"newsletter"), extras.contains(&"people"));
     let url = std::env::var("FERRUM_INTRANET_TEST_DATABASE_URL").unwrap_or_else(|_| "postgres://ferrum:ferrum@localhost:5432/ferrum_intranet_test".into());
     let db = Db::connect(DbConfig { url, max_connections: 16, ..Default::default() }).await.expect("connect");
     sqlx::raw_sql("drop schema if exists public cascade; create schema public;").execute(&db.pool).await.expect("reset");
     let mut packages = ferrum_domain::packages().expect("platform packages");
-    packages.extend(ferrum_app_intranet::packages().expect("app packages").into_iter().filter(|p| newsletter || p.manifest.package != "intranet_campaigns"));
+    packages.extend(
+        ferrum_app_intranet::packages()
+            .expect("app packages")
+            .into_iter()
+            .filter(|p| (newsletter || p.manifest.package != "intranet_campaigns") && (people || p.manifest.package != "intranet_people")),
+    );
+    if people {
+        packages.push(hr_double());
+    }
     if newsletter {
         packages.push(campaigns_double());
     }
@@ -113,6 +122,9 @@ async fn boot_with(slug: &str, newsletter: bool) -> T {
     ferrum_app_intranet::register(&mut hooks);
     if newsletter {
         hooks.register("MarketingTopic", Arc::new(TopicDouble));
+    }
+    if people {
+        hooks.register("Company", Arc::new(CompanyDouble));
     }
     let settings = KernelSettings::default();
     let k = Kernel::boot(db, catalog, hooks, settings, None).await.expect("boot");
@@ -124,7 +136,16 @@ async fn boot_with(slug: &str, newsletter: bool) -> T {
             admin_email: "admin@acme.test".into(),
             admin_password: "Correct-Horse-9".into(),
             admin_name: None,
-            packages: if newsletter { vec!["intranet".into(), "campaigns".into(), "intranet_campaigns".into()] } else { vec!["intranet".into()] },
+            packages: {
+                let mut p = vec!["intranet".to_string()];
+                if newsletter {
+                    p.extend(["campaigns".to_string(), "intranet_campaigns".to_string()]);
+                }
+                if people {
+                    p.extend(["hr".to_string(), "intranet_people".to_string()]);
+                }
+                p
+            },
             settings: Some(json!({"timezone": "UTC"})),
         })
         .await
@@ -1066,7 +1087,7 @@ async fn topic(t: &T, name: &str) -> Uuid {
 fn a_newsletter_goes_through_campaigns() {
     run(async {
         ISSUES.lock().unwrap().clear();
-        let t = boot_with("news", true).await;
+        let t = boot_with("news", &["newsletter"]).await;
         let editor = t.user("comms@acme.test", &["Intranet Editor"]).await;
         let ana = t.user("ana@acme.test", &["Intranet Member"]).await;
         let _skip = t.user("skip@acme.test", &["Intranet Member"]).await;
@@ -1148,5 +1169,127 @@ fn without_the_connector_there_is_no_newsletter() {
         let editor = t.user("comms@acme.test", &["Intranet Editor"]).await;
         assert!(t.k.insert(&editor, "Newsletter", obj(json!({"title": "x"}))).await.is_err());
         assert!(!t.k.catalog(&editor).iter().any(|c| c.id.starts_with("intranet_campaigns.")));
+    });
+}
+
+// ───────────────────────────── People: the directory and audiences by department ─────────────────────────────
+
+/// The employees the stand-in for People answers with: (user, name, department, branch); `None` makes it refuse.
+static STAFF: Mutex<Option<Vec<(String, String, String, String)>>> = Mutex::new(None);
+
+/// A stand-in for People's `hr.company.people` (the real one is HR's; its end-to-end test belongs to the landing of
+/// both), answering as the description in the owner's notes says.
+fn hr_double() -> ferrum_meta::Package {
+    let mut files = std::collections::BTreeMap::new();
+    files.insert("package.yaml".to_string(), "package: hr\nversion: 0.9.9\nlabel: People (test double)\ndepends: [core]\n".to_string());
+    files.insert(
+        "entities/company.yaml".to_string(),
+        r#"- name: Company
+  label: Company
+  kind: master
+  title_field: company_name
+  fields:
+    - {name: company_name, type: data, required: true}
+  actions:
+    - name: people
+      label: People
+      permission: read
+      read_only: true
+      hidden: true
+      params:
+        - {name: department, label: Department, type: data}
+        - {name: branch, label: Branch, type: data}
+        - {name: designation, label: Designation, type: data}
+        - {name: q, label: Name, type: data}
+        - {name: limit, label: Limit, type: int}
+      contract:
+        effect: query
+        completion: "What the people directory shows"
+        returns: {type: object, properties: {people: {type: array}, truncated: {type: boolean}}}
+"#
+        .to_string(),
+    );
+    ferrum_meta::catalog::load_package_files(&files).expect("hr double")
+}
+
+struct CompanyDouble;
+
+#[async_trait::async_trait]
+impl ferrum_kernel::DocHook for CompanyDouble {
+    async fn action(&self, _hc: &mut ferrum_kernel::HookCtx<'_>, name: &str, _doc: &Doc, params: &Value) -> Result<Option<Value>, Error> {
+        if name != "people" {
+            return Ok(None);
+        }
+        let staff = STAFF.lock().unwrap().clone().ok_or_else(|| Error::Forbidden("People does not answer".into()))?;
+        let want = |k: &str| params.get(k).and_then(Value::as_str).map(str::to_lowercase);
+        let people: Vec<Value> = staff
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, name, dept, branch))| {
+                want("department").is_none_or(|d| d == dept.to_lowercase()) && want("branch").is_none_or(|b| b == branch.to_lowercase()) && want("q").is_none_or(|q| name.to_lowercase().contains(&q))
+            })
+            .map(|(i, (user, name, dept, branch))| json!({"employee": Uuid::from_u128(i as u128 + 1), "name": name, "designation": "Engineer", "department": dept, "branch": branch, "manager": null, "email": user, "user": user}))
+            .collect();
+        Ok(Some(json!({"people": people, "truncated": false})))
+    }
+}
+
+fn staff(list: &[(&str, &str, &str)]) {
+    *STAFF.lock().unwrap() =
+        Some(list.iter().map(|(u, d, b)| (u.to_string(), u.split('@').next().unwrap().to_string(), d.to_string(), b.to_string())).collect());
+}
+
+#[test]
+fn people_and_audiences_by_department() {
+    run(async {
+        let t = boot_with("people", &["people"]).await;
+        let editor = t.user("comms@acme.test", &["Intranet Editor"]).await;
+        let ana = t.user("ana@acme.test", &["Intranet Member"]).await;
+        let ben = t.user("ben@acme.test", &["Intranet Member"]).await;
+        let chen = t.user("chen@acme.test", &["Intranet Member"]).await;
+        t.insert(&t.admin, "Company", json!({"company_name": "Acme"})).await;
+        staff(&[("ana@acme.test", "Sales", "Pune"), ("ben@acme.test", "Sales", "Delhi"), ("chen@acme.test", "Support", "Pune")]);
+
+        // The directory is People's, asked through its operation; the sign-in address is never sent.
+        let dir = call(&t, &ana, "/people").await.expect("directory");
+        assert_eq!((dir["available"].clone(), dir["people"].as_array().unwrap().len()), (json!(true), 3));
+        assert!(dir["people"][0].get("user").is_none());
+        assert_eq!(call(&t, &ana, "/people?department=sales").await.unwrap()["people"].as_array().unwrap().len(), 2);
+
+        // A department reaches its people who sign in; with a role it means both.
+        let rule = |kind: &str, value: &str| json!({"kind": kind, "value": value});
+        let post = |title: &str, rules: Vec<Value>| json!({"title": title, "body": "x", "audience_rules": rules});
+        let sales = id_of(&t.insert(&editor, "Announcement", post("Sales news", vec![rule("Department", "Sales")])).await);
+        t.act(&editor, sales, "publish").await.expect("published");
+        let emails = |d: &Doc| {
+            let mut e: Vec<String> = d["recipients"].as_array().unwrap().iter().map(|r| r["user_email"].as_str().unwrap().to_string()).collect();
+            e.sort();
+            e
+        };
+        assert_eq!(emails(&t.get("Announcement", sales).await), ["ana@acme.test", "ben@acme.test"]);
+        assert!(t.k.get(&chen, "Announcement", sales, false).await.is_err());
+
+        // A transfer moves it at the upkeep; a refusal by People leaves the recipients as they were.
+        staff(&[("ana@acme.test", "Sales", "Pune"), ("ben@acme.test", "Support", "Delhi"), ("chen@acme.test", "Sales", "Pune")]);
+        ferrum_app_intranet::maintenance(&t.k, t.tenant).await.expect("upkeep");
+        assert_eq!(emails(&t.get("Announcement", sales).await), ["ana@acme.test", "chen@acme.test"]);
+        assert!(t.k.get(&ben, "Announcement", sales, false).await.is_err());
+        *STAFF.lock().unwrap() = None;
+        let _ = ferrum_app_intranet::maintenance(&t.k, t.tenant).await;
+        assert_eq!(emails(&t.get("Announcement", sales).await), ["ana@acme.test", "chen@acme.test"], "People did not answer: nobody was taken away");
+    });
+}
+
+#[test]
+fn without_the_people_connector_there_is_no_directory() {
+    run(async {
+        let t = boot("nopeople").await;
+        let editor = t.user("comms@acme.test", &["Intranet Editor"]).await;
+        assert_eq!(call(&t, &editor, "/people").await.expect("answers")["available"], json!(false));
+        refused(
+            t.k.insert(&editor, "Announcement", obj(json!({"title": "x", "body": "x", "audience_rules": [{"kind": "Department", "value": "Sales"}]}))).await,
+            "invalid",
+            "need the Intranet and People connector",
+        );
     });
 }

@@ -54,13 +54,12 @@
       permission: read
       hidden: true
       condition: "doc.active"
-      description: "Tells each other person of the space, up to 2000 people; a space larger than that is a broadcast: use an announcement"
       params:
         - {name: body, type: text, label: Post, required: true, description: "Markdown; up to 10000 characters"}
       contract:
         effect: transactional_action
         returns: {type: object, properties: {post: {type: string, format: uuid}, told: {type: integer}}}
-        completion: "The post is in the space and each other person of the space has a notification of kind intranet.post, as they chose to receive it"
+        completion: "The post is in the space and each other person of the space (up to 2000; a larger space is a broadcast: use an announcement) has a notification of kind intranet.post, as they chose to receive it"
     - name: remove_post
       label: Remove a Post
       permission: read

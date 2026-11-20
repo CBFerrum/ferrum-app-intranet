@@ -1152,7 +1152,8 @@ fn a_newsletter_goes_through_campaigns() {
         );
         let before = ISSUES.lock().unwrap().len();
         assert!(t.act_on("Newsletter", &editor, refused_one, "send").await.is_err());
-        assert_eq!((ISSUES.lock().unwrap().len(), t.get("Newsletter", refused_one).await["status"].clone()), (before, json!("Draft")));
+        let after = ISSUES.lock().unwrap().len();
+        assert_eq!((after, t.get("Newsletter", refused_one).await["status"].clone()), (before, json!("Draft")));
         let late = id_of(&t.insert(&editor, "Announcement", json!({"title": "Gone soon", "body": "x"})).await);
         t.act(&editor, late, "publish").await.expect("published");
         let stale = id_of(&t.insert(&editor, "Newsletter", issue("Stale", vec![late], json!({}))).await);

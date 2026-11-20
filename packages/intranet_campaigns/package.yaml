@@ -1,0 +1,20 @@
+package: intranet_campaigns
+version: 0.1.0
+label: Intranet and Campaigns
+description: A newsletter of chosen announcements, sent to colleagues by email through Campaigns, which keeps who unsubscribed.
+depends: [intranet, campaigns]
+# The one operation of Campaigns this package calls; where Campaigns is not installed there is no newsletter.
+uses:
+  - {capability: campaigns.marketing_topic.send_issue, version: "^0.1"}
+
+modules:
+  - {name: intranet, label: Intranet, icon: bell, order: 58, items: [Newsletter]}
+
+roles:
+  - name: Intranet Editor
+    permissions:
+      - {entity: Newsletter, read: true, write: true, create: true, delete: true, export: true}
+      - {entity: MarketingTopic, read: true}
+
+personal_data:
+  - {entity: Newsletter, match: sent_by, erase: [sent_by]}

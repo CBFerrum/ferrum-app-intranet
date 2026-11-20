@@ -1,0 +1,16 @@
+# Intranet's newsletter: chosen announcements sent to colleagues by email through Campaigns, which keeps who
+# unsubscribed. Offered where both are installed.
+id: intranet-campaigns
+name: Intranet Newsletter
+version: 0.1.0
+publisher: cbferrum
+summary: Send chosen announcements to colleagues as one email through Campaigns, which keeps who unsubscribed
+categories: [productivity, marketing]
+license: AGPL-3.0-only
+homepage: https://github.com/CBFerrum/ferrum-app-intranet
+support: https://github.com/CBFerrum/ferrum-app-intranet/issues
+runtime: native
+platform: ">=0.4.0, <0.5"
+requires: {intranet: ">=0.3", campaigns: ">=0.1"}
+packages: [intranet_campaigns]
+uninstall: ask

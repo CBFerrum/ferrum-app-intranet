@@ -13,6 +13,8 @@
 
 mod announcements;
 mod community;
+mod keys;
+mod newsletter;
 mod site;
 mod spaces;
 
@@ -34,12 +36,22 @@ pub fn packages() -> std::result::Result<Vec<ferrum_meta::Package>, ferrum_meta:
 
 /// Registers this app's document hooks.
 pub fn register(hooks: &mut HookRegistry) {
+    let site: Arc<dyn ferrum_kernel::Site> = Arc::new(site::IntranetSite);
+    keys::remember(&site, hooks.vault());
     hooks
         .register("IntranetSpace", Arc::new(spaces::SpaceHook))
         .register("SpacePost", Arc::new(spaces::PostHook))
         .register("Announcement", Arc::new(announcements::AnnouncementHook))
-        .add_site("intranet", Arc::new(site::IntranetSite));
+        .add_site("intranet", site);
+    // The connector with Campaigns: only where the newsletter is installed.
+    hooks.scoped(&[newsletter::PACKAGE.to_string()], |h| {
+        h.register("Newsletter", Arc::new(newsletter::NewsletterHook));
+    });
 }
+
+/// The manifest of the connector app with Campaigns (`connectors/campaigns/app.yaml`): its package is
+/// `intranet_campaigns`, its code this crate's. It ships with Intranet.
+pub const CAMPAIGNS_CONNECTOR_MANIFEST: &str = include_str!("../connectors/campaigns/app.yaml");
 
 /// This app's reports: none of its own yet.
 pub fn reports() -> Vec<Arc<dyn ReportSource>> {

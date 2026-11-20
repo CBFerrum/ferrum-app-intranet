@@ -11,7 +11,8 @@ use ferrum_kernel::tenant::NewTenant;
 use ferrum_kernel::{Ctx, Db, DbConfig, Doc, Error, HookRegistry, Kernel, KernelSettings, ListQuery};
 use ferrum_meta::Catalog;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 fn obj(v: Value) -> Doc {
@@ -636,5 +637,289 @@ fn audiences_by_role_and_group() {
         ferrum_app_intranet::maintenance(&t.k, t.tenant).await.expect("upkeep");
         let open = t.get("Announcement", open).await;
         assert_eq!((open["audience"].clone(), open["recipients"].as_array().unwrap().len()), (json!("Everyone"), 0));
+    });
+}
+
+// ───────────────────────────── reactions and comments ─────────────────────────────
+
+/// How many notifications of `kind` `user` holds.
+async fn count_kind(t: &T, user: Uuid, kind: &str) -> i64 {
+    let mut tx = t.k.db.tenant_tx(t.tenant).await.unwrap();
+    let n = sqlx::query_scalar("select count(*) from notification where tenant_id = $1 and user_id = $2 and kind = $3").bind(t.tenant).bind(user).bind(kind).fetch_one(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    n
+}
+
+async fn react(t: &T, who: &Ctx, announcement: Uuid, symbol: &str) -> Result<Value, Error> {
+    t.k.run_action(who, "Announcement", announcement, "react", json!({"symbol": symbol})).await
+}
+
+#[test]
+fn reactions_and_comments() {
+    run(async {
+        let t = boot("react").await;
+        let editor = t.user("comms@acme.test", &["Intranet Editor"]).await;
+        let ana = t.user("ana@acme.test", &["Intranet Member"]).await;
+        let ben = t.user("ben@acme.test", &["Intranet Member"]).await;
+        let eng = id_of(&t.insert(&editor, "IntranetSpace", json!({"space_name": "Engineering", "visibility": "Members", "members": [{"user_email": "ana@acme.test"}]})).await);
+        let all = id_of(&t.insert(&editor, "Announcement", json!({"title": "Hello", "body": "x"})).await);
+        let team = id_of(&t.insert(&editor, "Announcement", json!({"title": "Freeze", "body": "x", "space": eng.to_string()})).await);
+        let draft = id_of(&t.insert(&editor, "Announcement", json!({"title": "Later", "body": "x"})).await);
+        t.act(&editor, all, "publish").await.expect("published");
+        t.act(&editor, team, "publish").await.expect("published");
+
+        // A reader reacts, changes it, and takes it back; the same symbol twice removes it.
+        let first = react(&t, &ana, all, "👍").await.expect("reacted");
+        assert_eq!((first["symbol"].clone(), first["counts"]["👍"].clone()), (json!("👍"), json!(1)));
+        assert_eq!(react(&t, &ben, all, "👍").await.expect("reacted")["counts"]["👍"], json!(2));
+        let changed = react(&t, &ana, all, "🎉").await.expect("changed");
+        assert_eq!((changed["counts"]["👍"].clone(), changed["counts"]["🎉"].clone()), (json!(1), json!(1)));
+        let gone = react(&t, &ana, all, "🎉").await.expect("taken back");
+        assert_eq!(gone["symbol"], Value::Null);
+        react(&t, &ana, all, "❤️").await.expect("reacted");
+        assert_eq!(react(&t, &ana, all, "").await.expect("taken back")["symbol"], Value::Null);
+
+        // One reaction a person, also when two arrive together.
+        let (a, b) = tokio::join!(react(&t, &ben, all, "🎉"), react(&t, &ben, all, "💡"));
+        a.and(b).expect("both answered");
+        let mine = t.get("Announcement", all).await["reactions"].as_array().unwrap().iter().filter(|r| r["user_email"] == "ben@acme.test").count();
+        assert_eq!(mine, 1);
+
+        // Only readers react and comment; a symbol not offered, and a draft, are refused.
+        refused(react(&t, &ben, team, "👍").await, "not found", "");
+        assert!(t.k.add_comment(&ben, "Announcement", team, "hi", &[]).await.is_err());
+        t.k.add_comment(&ana, "Announcement", team, "Noted", &[]).await.expect("a reader comments");
+        assert_eq!(t.k.comments(&ana, "Announcement", team).await.expect("comments").len(), 1);
+        assert!(t.k.comments(&ben, "Announcement", team).await.is_err());
+        refused(react(&t, &ana, all, "🦄").await, "invalid", "not one of the reactions offered");
+        refused(react(&t, &editor, draft, "👍").await, "invalid", "is not available for this document");
+
+        // Through the gate, with a key: twice is one.
+        let call = |who: &Ctx, key: &str| {
+            let (k, who) = (t.k.clone(), who.clone());
+            let inv = Invocation::new("intranet.announcement.react", json!({"id": all, "params": {"symbol": "👏"}})).key(key);
+            async move { k.invoke(&who, inv).await }
+        };
+        let first = call(&ana, "r1").await.expect("reacted through the gate");
+        let again = call(&ana, "r1").await.expect("repeated");
+        assert!(!first.repeated && again.repeated);
+        let n = t.get("Announcement", all).await["reactions"].as_array().unwrap().iter().filter(|r| r["user_email"] == "ana@acme.test").count();
+        assert_eq!(n, 1);
+
+        // An erasure takes the person's reactions.
+        t.k.erase_personal_data(&t.admin, "ana@acme.test", "her request").await.expect("erasure");
+        let left = t.get("Announcement", all).await["reactions"].as_array().unwrap().iter().filter(|r| r["user_email"] == "ana@acme.test").count();
+        assert_eq!(left, 0);
+    });
+}
+
+// ───────────────────────────── members post in spaces ─────────────────────────────
+
+async fn call(t: &T, who: &Ctx, path: &str) -> Result<Value, Error> {
+    let site = t.k.hooks.site("intranet").cloned().expect("site registered");
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let query: serde_json::Map<String, Value> = query.split('&').filter(|p| !p.is_empty()).filter_map(|p| p.split_once('=')).map(|(k, v)| (k.to_string(), json!(v))).collect();
+    let req = ferrum_kernel::SiteRequest {
+        tenant: t.tenant,
+        user: Some(who.clone()),
+        method: "GET".into(),
+        path: path.into(),
+        query,
+        headers: serde_json::Map::new(),
+        body: vec![],
+        client_ip: "203.0.113.9".into(),
+    };
+    let r = site.handle(&t.k, req).await?;
+    Ok(serde_json::from_slice(&r.body).expect("json"))
+}
+
+async fn space_act(t: &T, who: &Ctx, space: Uuid, action: &str, params: Value) -> Result<Value, Error> {
+    t.k.run_action(who, "IntranetSpace", space, action, params).await
+}
+
+#[test]
+fn members_post_in_spaces() {
+    run(async {
+        let t = boot("posts").await;
+        let editor = t.user("comms@acme.test", &["Intranet Editor"]).await;
+        let ana = t.user("ana@acme.test", &["Intranet Member"]).await;
+        let ben = t.user("ben@acme.test", &["Intranet Member"]).await;
+        let chen = t.user("chen@acme.test", &["Intranet Member"]).await;
+        let open = id_of(&t.insert(&editor, "IntranetSpace", json!({"space_name": "Company"})).await);
+        let eng = id_of(&t.insert(&editor, "IntranetSpace", json!({"space_name": "Engineering", "visibility": "Members", "members": [{"user_email": "ana@acme.test"}, {"user_email": "ben@acme.test"}]})).await);
+
+        // Joining an open space once, leaving it; a members-only space is not joined; the owner does not leave.
+        space_act(&t, &ana, open, "join", Value::Null).await.expect("joined");
+        space_act(&t, &ana, open, "join", Value::Null).await.expect("joined again");
+        let members = |space: Uuid| {
+            let t = &t;
+            async move { t.get("IntranetSpace", space).await["members"].as_array().unwrap().len() }
+        };
+        assert_eq!(members(open).await, 1, "a member once");
+        space_act(&t, &ana, open, "leave", Value::Null).await.expect("left");
+        assert_eq!(members(open).await, 0);
+        refused(space_act(&t, &chen, eng, "join", Value::Null).await, "invalid", "");
+        refused(space_act(&t, &editor, open, "leave", Value::Null).await, "invalid", "the owner keeps the space");
+
+        // Members write only through the action.
+        let direct = t.k.insert(&ana, "SpacePost", obj(json!({"space": eng.to_string(), "body": "x"}))).await;
+        assert!(direct.is_err());
+        assert!(t.k.list(&ana, "SpacePost", &ListQuery::default()).await.map(|l| l.rows.is_empty()).unwrap_or(true));
+
+        // A member posts and the others are told, the author is not.
+        let said = space_act(&t, &ana, eng, "post", json!({"body": "Deploy at noon"})).await.expect("posted");
+        assert_eq!(said["told"], json!(2), "the owner and ben: {said}");
+        assert_eq!((count_kind(&t, ben.user, "intranet.post").await, count_kind(&t, editor.user, "intranet.post").await, count_kind(&t, ana.user, "intranet.post").await), (1, 1, 0));
+        refused(space_act(&t, &chen, eng, "post", json!({"body": "let me in"})).await, "not found", "");
+        refused(space_act(&t, &ana, eng, "post", json!({"body": "  "})).await, "invalid", "");
+
+        // Only people of the space read its posts, as the space is now.
+        let posts = call(&t, &ana, &format!("/spaces/{eng}/posts")).await.expect("a member reads");
+        assert_eq!((posts["posts"].as_array().unwrap().len(), posts["can_post"].clone()), (1, json!(true)));
+        assert!(call(&t, &chen, &format!("/spaces/{eng}/posts")).await.is_err(), "outside a members-only space: not found");
+        t.k.update(&editor, "IntranetSpace", eng, obj(json!({"members": [{"user_email": "ana@acme.test"}]})), None).await.expect("ben removed");
+        assert!(call(&t, &ben, &format!("/spaces/{eng}/posts")).await.is_err(), "no stale access once removed");
+
+        // A space where members do not post: a member is refused, its owner posts.
+        t.k.update(&editor, "IntranetSpace", eng, obj(json!({"members_post": false})), None).await.expect("closed to members");
+        refused(space_act(&t, &ana, eng, "post", json!({"body": "again"})).await, "forbidden", "");
+        space_act(&t, &editor, eng, "post", json!({"body": "From the owner"})).await.expect("the owner posts");
+        t.k.update(&editor, "IntranetSpace", eng, obj(json!({"members_post": true, "members": [{"user_email": "ana@acme.test"}, {"user_email": "ben@acme.test"}]})), None).await.expect("reopened");
+
+        // Removal: the author, the owner or an editor of the space; not another member. The text stays from those
+        // who may not remove.
+        let ben_post = uid(&space_act(&t, &ben, eng, "post", json!({"body": "Ben's note"})).await.expect("posted")["post"]);
+        let ana_post = posts["posts"][0]["id"].as_str().unwrap().to_string();
+        refused(space_act(&t, &ben, eng, "remove_post", json!({"post": ana_post, "reason": "mine"})).await, "forbidden", "");
+        space_act(&t, &editor, eng, "remove_post", json!({"post": ana_post, "reason": "outdated"})).await.expect("the owner removes");
+        space_act(&t, &editor, eng, "remove_post", json!({"post": ana_post, "reason": "outdated"})).await.expect("removing again changes nothing");
+        space_act(&t, &ben, eng, "remove_post", json!({"post": ben_post.to_string(), "reason": "typo"})).await.expect("the author removes");
+        let as_ben = call(&t, &ben, &format!("/spaces/{eng}/posts")).await.expect("read");
+        let gone = as_ben["posts"].as_array().unwrap().iter().find(|p| p["id"] == json!(ana_post)).unwrap().clone();
+        assert_eq!((gone["removed"].clone(), gone["body"].clone()), (json!(true), Value::Null), "readers do not get its text");
+        let as_owner = call(&t, &editor, &format!("/spaces/{eng}/posts")).await.expect("read");
+        let seen = as_owner["posts"].as_array().unwrap().iter().find(|p| p["id"] == json!(ana_post)).unwrap().clone();
+        assert_eq!(seen["body"], json!("Deploy at noon"), "its owner keeps the text");
+
+        // The feed is my spaces' posts, newest first, paged by time; removed ones are left out.
+        for n in 1..=3 {
+            space_act(&t, &ana, eng, "post", json!({"body": format!("Post {n}")})).await.expect("posted");
+        }
+        let page = call(&t, &ana, "/feed?limit=2").await.expect("feed");
+        let bodies: Vec<String> = page["posts"].as_array().unwrap().iter().map(|p| p["body"].as_str().unwrap().to_string()).collect();
+        assert_eq!(bodies, ["Post 3", "Post 2"]);
+        let next = page["next"].as_str().expect("more").to_string();
+        let rest = call(&t, &ana, &format!("/feed?limit=50&before={next}")).await.expect("feed");
+        assert!(rest["posts"].as_array().unwrap().iter().all(|p| p["removed"] == json!(false)));
+        assert!(rest["posts"][0]["body"] == json!("Post 1") || rest["posts"][0]["body"] == json!("From the owner"));
+
+        // Through the gate, with a key: twice is one post.
+        let go = |key: &str| {
+            let (k, who) = (t.k.clone(), ana.clone());
+            let inv = Invocation::new("intranet.intranet_space.post", json!({"id": eng, "params": {"body": "Once"}})).key(key);
+            async move { k.invoke(&who, inv).await }
+        };
+        let (one, two) = (go("k1").await.expect("posted"), go("k1").await.expect("repeated"));
+        assert!(!one.repeated && two.repeated);
+        let once = call(&t, &ana, &format!("/spaces/{eng}/posts?limit=50")).await.unwrap()["posts"].as_array().unwrap().iter().filter(|p| p["body"] == json!("Once")).count();
+        assert_eq!(once, 1);
+
+        // Erasing an author blanks their posts.
+        t.k.erase_personal_data(&t.admin, "ana@acme.test", "her request").await.expect("erasure");
+        let mut tx = t.k.db.tenant_tx(t.tenant).await.unwrap();
+        let left: i64 = sqlx::query_scalar("select count(*) from e_space_post where tenant_id = $1 and (author ilike '%ana@acme.test%' or body in ('Post 1', 'Post 2', 'Post 3', 'Once'))").bind(t.tenant).fetch_one(&mut *tx).await.unwrap();
+        assert_eq!(left, 0);
+    });
+}
+
+// ───────────────────────────── translations ─────────────────────────────
+
+#[test]
+fn translations() {
+    run(async {
+        let t = boot("lang").await;
+        let editor = t.user("comms@acme.test", &["Intranet Editor"]).await;
+        let ana = t.user("ana@acme.test", &["Intranet Member"]).await;
+        let tr = |l: &str| json!({"language": l, "title": "Fechado", "body": "Fechado sexta"});
+        let news = |extra: Value| {
+            let mut v = json!({"title": "Closed Friday", "body": "x", "language": "en"});
+            v.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap());
+            v
+        };
+        // Once a language, well formed, and not the announcement's own; the usual case is kept.
+        refused(t.k.insert(&editor, "Announcement", obj(news(json!({"translations": [tr("pt"), tr("PT")]})))).await, "invalid", "twice");
+        refused(t.k.insert(&editor, "Announcement", obj(news(json!({"translations": [tr("x1y")]})))).await, "invalid", "language tag");
+        refused(t.k.insert(&editor, "Announcement", obj(news(json!({"translations": [tr("en")]})))).await, "invalid", "written in");
+        let made = t.insert(&editor, "Announcement", news(json!({"translations": [tr("pt-br"), tr("hi")]}))).await;
+        let langs: Vec<String> = made["translations"].as_array().unwrap().iter().map(|r| r["language"].as_str().unwrap().to_string()).collect();
+        assert_eq!(langs, ["pt-BR", "hi"]);
+
+        // Frozen once published, and read with the record.
+        let id = id_of(&made);
+        t.act(&editor, id, "publish").await.expect("published");
+        assert!(t.k.update(&editor, "Announcement", id, obj(json!({"translations": [tr("fr")]})), None).await.is_err());
+        t.k.update(&editor, "Announcement", id, obj(json!({"pinned": true})), None).await.expect("pinned still changes");
+        let read = t.k.get(&ana, "Announcement", id, false).await.expect("a reader reads it");
+        assert_eq!(read["translations"].as_array().unwrap().len(), 2);
+    });
+}
+
+// ───────────────────────────── files ─────────────────────────────
+
+/// Uploaded files in memory (the server gives the kernel S3 or a disk).
+struct MemFiles(Mutex<HashMap<String, Vec<u8>>>);
+
+#[async_trait::async_trait]
+impl ferrum_kernel::files::FileStore for MemFiles {
+    async fn put(&self, key: &str, data: &[u8]) -> ferrum_kernel::Result<()> {
+        self.0.lock().unwrap().insert(key.into(), data.to_vec());
+        Ok(())
+    }
+    async fn get(&self, key: &str) -> ferrum_kernel::Result<Vec<u8>> {
+        self.0.lock().unwrap().get(key).cloned().ok_or_else(|| Error::NotFound("file".into()))
+    }
+    async fn delete(&self, key: &str) -> ferrum_kernel::Result<()> {
+        self.0.lock().unwrap().remove(key);
+        Ok(())
+    }
+}
+
+#[test]
+fn files_on_announcements() {
+    run(async {
+        let t = boot("files").await;
+        t.k.set_file_store(Arc::new(MemFiles(Mutex::new(HashMap::new()))));
+        let editor = t.user("comms@acme.test", &["Intranet Editor"]).await;
+        let ana = t.user("ana@acme.test", &["Intranet Member"]).await;
+        let ben = t.user("ben@acme.test", &["Intranet Member"]).await;
+        let eng = id_of(&t.insert(&editor, "IntranetSpace", json!({"space_name": "Engineering", "visibility": "Members", "members": [{"user_email": "ana@acme.test"}]})).await);
+        let stored = |name: &'static str, kind: &'static str| {
+            let (k, who) = (t.k.clone(), editor.clone());
+            async move { format!("/files/{}", k.store_file(&who, None, name, kind, b"data").await.expect("stored")["id"].as_str().unwrap()) }
+        };
+        let (pic, rota) = (stored("lobby.png", "image/png").await, stored("rota.pdf", "application/pdf").await);
+
+        // A draft takes files and remembers their names and types, as the platform stored them.
+        let made = t.insert(&editor, "Announcement", json!({"title": "Tour", "body": "x", "space": eng.to_string(), "files": [{"file": pic, "caption": "Lobby", "file_name": "typed.exe"}, {"file": rota}]})).await;
+        let rows = made["files"].as_array().unwrap().clone();
+        assert_eq!((rows[0]["file_name"].clone(), rows[0]["content_type"].clone(), rows[1]["content_type"].clone()), (json!("lobby.png"), json!("image/png"), json!("application/pdf")));
+
+        // Refused: not a stored file, the same file twice, more than twenty.
+        refused(t.k.insert(&editor, "Announcement", obj(json!({"title": "A", "body": "x", "files": [{"file": "https://evil.test/x.png"}]}))).await, "invalid", "upload the file here");
+        refused(t.k.insert(&editor, "Announcement", obj(json!({"title": "B", "body": "x", "files": [{"file": pic}, {"file": pic}]}))).await, "invalid", "already");
+        let many: Vec<Value> = (0..21).map(|_| json!({"file": pic})).collect();
+        assert!(t.k.insert(&editor, "Announcement", obj(json!({"title": "C", "body": "x", "files": many}))).await.is_err());
+
+        // Those who read the announcement read its files; others do not.
+        let id = id_of(&made);
+        t.act(&editor, id, "publish").await.expect("published");
+        let file = Uuid::parse_str(pic.trim_start_matches("/files/")).unwrap();
+        assert!(t.k.read_file(&ana, file).await.is_ok(), "a member of the space reads it");
+        assert!(t.k.read_file(&ben, file).await.is_err(), "someone outside the space does not");
+
+        // Frozen once published; the pin still changes.
+        let swap = t.k.update(&editor, "Announcement", id, obj(json!({"files": [{"file": rota}]})), None).await;
+        assert!(swap.is_err());
+        t.k.update(&editor, "Announcement", id, obj(json!({"pinned": true})), None).await.expect("pinned");
     });
 }

@@ -12,6 +12,8 @@
 //! entity, so a workspace without the `intranet` package never runs them.
 
 mod announcements;
+mod community;
+mod site;
 mod spaces;
 
 use ferrum_domain::reports::ReportSource;
@@ -32,7 +34,11 @@ pub fn packages() -> std::result::Result<Vec<ferrum_meta::Package>, ferrum_meta:
 
 /// Registers this app's document hooks.
 pub fn register(hooks: &mut HookRegistry) {
-    hooks.register("IntranetSpace", Arc::new(spaces::SpaceHook)).register("Announcement", Arc::new(announcements::AnnouncementHook));
+    hooks
+        .register("IntranetSpace", Arc::new(spaces::SpaceHook))
+        .register("SpacePost", Arc::new(spaces::PostHook))
+        .register("Announcement", Arc::new(announcements::AnnouncementHook))
+        .add_site("intranet", Arc::new(site::IntranetSite));
 }
 
 /// This app's reports: none of its own yet.

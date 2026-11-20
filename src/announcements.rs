@@ -17,6 +17,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use ferrum_domain::util::{b, id, rows, s, sys};
 use ferrum_kernel::{Ctx, Doc, DocHook, Error, FieldError, HookCtx, Kernel, Result, Tx, notify, with_retry};
+use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -26,7 +27,35 @@ use uuid::Uuid;
 const KIND: &str = "intranet.announcement";
 
 /// What a published announcement keeps as it was posted.
-const POSTED: &[&str] = &["title", "body", "space", "needs_acknowledgement", "publish_at"];
+const POSTED: &[&str] = &["title", "body", "space", "needs_acknowledgement", "publish_at", "language"];
+
+/// Most files and most translations on one announcement.
+const MOST_FILES: usize = 20;
+const MOST_TRANSLATIONS: usize = 30;
+
+/// A language tag in the usual case (`pt-br` is `pt-BR`), or `None` when it is not one: two or three letters, then
+/// parts of two to eight letters or digits joined by `-`.
+fn language_tag(raw: &str) -> Option<String> {
+    let mut parts = raw.trim().split('-');
+    let head = parts.next()?;
+    if !(2..=3).contains(&head.len()) || !head.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let mut out = head.to_ascii_lowercase();
+    for p in parts {
+        if !(2..=8).contains(&p.len()) || !p.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return None;
+        }
+        out.push('-');
+        out.push_str(&if p.len() == 2 && p.chars().all(|c| c.is_ascii_alphabetic()) { p.to_ascii_uppercase() } else { p.to_ascii_lowercase() });
+    }
+    Some(out)
+}
+
+/// The id in a `/files/<id>` address.
+fn file_id(address: &str) -> Option<Uuid> {
+    address.strip_prefix("/files/")?.parse().ok()
+}
 
 /// Most people an audience may name.
 const MOST_PEOPLE: i64 = 20000;
@@ -43,8 +72,77 @@ impl DocHook for AnnouncementHook {
         "intranet.announcement"
     }
 
-    async fn validate(&self, _hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
+    async fn before_validate(&self, hc: &mut HookCtx<'_>, doc: &mut Doc) -> Result<()> {
+        // Languages in the usual case; a tag that is not one is left for `validate` to refuse.
+        if let Some(l) = s(doc, "language").map(str::to_string) {
+            doc.insert("language".into(), json!(language_tag(&l).unwrap_or_else(|| l.trim().to_string())));
+        }
+        if let Some(Value::Array(rows)) = doc.get_mut("translations") {
+            for r in rows.iter_mut().filter_map(Value::as_object_mut) {
+                if let Some(l) = r.get("language").and_then(Value::as_str).map(str::to_string) {
+                    r.insert("language".into(), json!(language_tag(&l).unwrap_or_else(|| l.trim().to_string())));
+                }
+            }
+        }
+        // Each file's name and type are what the platform stored, not what was typed.
+        if let Some(Value::Array(rows)) = doc.get_mut("files") {
+            for r in rows.iter_mut().filter_map(Value::as_object_mut) {
+                let stored = match r.get("file").and_then(Value::as_str).and_then(file_id) {
+                    Some(f) => {
+                        sqlx::query_as::<_, (String, String)>("select file_name, content_type from file_object where tenant_id = $1 and id = $2")
+                            .bind(hc.ctx.tenant)
+                            .bind(f)
+                            .fetch_optional(&mut **hc.tx)
+                            .await?
+                    }
+                    None => None,
+                };
+                if let Some((name, kind)) = stored {
+                    r.insert("file_name".into(), json!(name));
+                    r.insert("content_type".into(), json!(kind));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn validate(&self, hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
         let mut errors = Vec::new();
+        let files = rows(doc, "files");
+        if files.len() > MOST_FILES {
+            errors.push(FieldError::new("files", format!("at most {MOST_FILES} files")));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for (i, f) in files.iter().enumerate() {
+            let address = s(f, "file").unwrap_or_default();
+            let stored = match file_id(address) {
+                Some(id) => sqlx::query_scalar::<_, i64>("select count(*) from file_object where tenant_id = $1 and id = $2").bind(hc.ctx.tenant).bind(id).fetch_one(&mut **hc.tx).await? > 0,
+                None => false,
+            };
+            if !stored {
+                errors.push(FieldError::new("file", "upload the file here").in_row("files", i));
+            } else if !seen.insert(address.to_string()) {
+                errors.push(FieldError::new("file", "this file is on the announcement already").in_row("files", i));
+            }
+        }
+        let own = s(doc, "language").and_then(language_tag);
+        let translations = rows(doc, "translations");
+        if translations.len() > MOST_TRANSLATIONS {
+            errors.push(FieldError::new("translations", format!("at most {MOST_TRANSLATIONS} translations")));
+        }
+        let mut languages = std::collections::HashSet::new();
+        for (i, tr) in translations.iter().enumerate() {
+            let tag = s(tr, "language").unwrap_or_default();
+            match language_tag(tag) {
+                None => errors.push(FieldError::new("language", "is not a language tag, such as hi, ar or pt-BR").in_row("translations", i)),
+                Some(l) if own.as_deref() == Some(l.as_str()) => errors.push(FieldError::new("language", format!("{l} is the language it is written in")).in_row("translations", i)),
+                Some(l) if !languages.insert(l.clone()) => errors.push(FieldError::new("language", format!("{l} is translated twice")).in_row("translations", i)),
+                Some(_) => {}
+            }
+        }
+        if s(doc, "language").is_some_and(|l| language_tag(l).is_none()) {
+            errors.push(FieldError::new("language", "is not a language tag, such as hi, ar or pt-BR"));
+        }
         let rules = rows(doc, "audience_rules");
         if id(doc, "space").is_some() && !rules.is_empty() {
             errors.push(FieldError::new("audience_rules", "Choose a space or audience rules, not both"));
@@ -63,13 +161,20 @@ impl DocHook for AnnouncementHook {
             "needs_acknowledgement" => b(old, f) != b(doc, f),
             _ => old.get(*f).unwrap_or(&Value::Null) != doc.get(*f).unwrap_or(&Value::Null),
         };
-        if s(old, "status").is_some_and(|st| st != "Draft") && POSTED.iter().any(changed) {
+        // The rows themselves carry ids: compare what they say.
+        let said = |d: &Doc, table: &str, fields: &[&str]| -> Vec<Vec<String>> {
+            rows(d, table).iter().map(|r| fields.iter().map(|f| s(r, f).unwrap_or_default().to_string()).collect()).collect()
+        };
+        let table_changed = said(old, "files", &["file"]) != said(doc, "files", &["file"])
+            || said(old, "translations", &["language", "title", "body"]) != said(doc, "translations", &["language", "title", "body"])
+            || said(old, "audience_rules", &["kind", "value"]) != said(doc, "audience_rules", &["kind", "value"]);
+        if s(old, "status").is_some_and(|st| st != "Draft") && (POSTED.iter().any(changed) || table_changed) {
             return Err(Error::invalid("a published announcement stays as it was posted; archive it and post another"));
         }
         Ok(())
     }
 
-    async fn action(&self, hc: &mut HookCtx<'_>, name: &str, doc: &Doc, _params: &Value) -> Result<Option<Value>> {
+    async fn action(&self, hc: &mut HookCtx<'_>, name: &str, doc: &Doc, params: &Value) -> Result<Option<Value>> {
         let announcement = id(doc, "id").ok_or_else(|| Error::internal("an announcement without an id"))?;
         let status = s(doc, "status").unwrap_or("Draft");
         let out = match name {
@@ -105,6 +210,56 @@ impl DocHook for AnnouncementHook {
                 v.insert("scheduled_by".into(), Value::Null);
                 hc.kernel.set_values_tx(&sys(hc.ctx), hc.tx, "Announcement", announcement, v).await?;
                 json!({"status": "Draft"})
+            }
+            "react" => {
+                if status != "Published" {
+                    return Err(Error::invalid("only a published announcement takes reactions"));
+                }
+                let me = hc.ctx.email.trim().to_lowercase();
+                if me.is_empty() {
+                    return Err(Error::Forbidden("a reaction is a person's".into()));
+                }
+                // The symbols are the action's own options, as declared; none or empty takes the reaction back.
+                let offered: Vec<String> = hc
+                    .entity
+                    .def
+                    .actions
+                    .iter()
+                    .find(|a| a.name == "react")
+                    .and_then(|a| a.params.iter().find(|p| p.name == "symbol"))
+                    .map(|p| p.options.clone())
+                    .unwrap_or_default();
+                let symbol = s(params, "symbol").map(str::trim).filter(|x| !x.is_empty());
+                if let Some(x) = symbol
+                    && !offered.iter().any(|o| o == x)
+                {
+                    return Err(Error::field("symbol", "is not one of the reactions offered"));
+                }
+                let keep = ["id", "user_email", "symbol", "reacted_at"];
+                let mut all: Vec<Doc> =
+                    rows(doc, "reactions").into_iter().map(|r| r.into_iter().filter(|(k, _)| keep.contains(&k.as_str())).collect()).collect();
+                let at = all.iter().position(|r| s(r, "user_email").is_some_and(|e| e.eq_ignore_ascii_case(&me)));
+                let now = json!(Utc::now().to_rfc3339());
+                match (at, symbol) {
+                    (Some(i), Some(x)) if s(&all[i], "symbol") != Some(x) => {
+                        all[i].insert("symbol".into(), json!(x));
+                        all[i].insert("reacted_at".into(), now);
+                    }
+                    (Some(i), _) => {
+                        all.remove(i);
+                    }
+                    (None, Some(x)) => all.push(Doc::from_iter([("user_email".to_string(), json!(me)), ("symbol".to_string(), json!(x)), ("reacted_at".to_string(), now)])),
+                    (None, None) => {}
+                }
+                let mine = all.iter().find(|r| s(r, "user_email").is_some_and(|e| e.eq_ignore_ascii_case(&me))).and_then(|r| s(r, "symbol")).map(str::to_string);
+                let mut counts: BTreeMap<String, i64> = BTreeMap::new();
+                for r in &all {
+                    if let Some(x) = s(r, "symbol") {
+                        *counts.entry(x.to_string()).or_default() += 1;
+                    }
+                }
+                hc.kernel.set_child_rows_tx(&sys(hc.ctx), hc.tx, "Announcement", "reactions", announcement, all).await?;
+                json!({"symbol": mine, "counts": counts})
             }
             "audience_check" => {
                 let (audience, people) = audience_of(hc.kernel, hc.ctx, hc.tx, doc).await?;

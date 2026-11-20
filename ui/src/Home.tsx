@@ -1,125 +1,160 @@
-// The intranet's home: the announcements meant for the reader, pinned first, with a button for
-// those that ask to be acknowledged; and the spaces they may see, with their pages and links. What
-// is shown is what the server lets this person read.
+// The intranet's home: the announcements meant for the reader, pinned first (reactions, comments, files, the
+// reader's language, and a button for those that ask to be acknowledged); what members wrote in their spaces; and the
+// spaces they may see. What is shown is what the server lets this person read.
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, docPath, formatMoment, t, isolate } from "@ferrum/client";
-import { Badge, Button, ButtonLink, HomeSection, HomeSkeleton, LoadFailed, Markdown, PageHead, PageSplit, PageStack, Queue, QueueGrid, QueueItem, toast, useShellTitle } from "@ferrum/kit";
-import { useMe } from "@ferrum/records";
-import { acknowledgedAt, feed, linkOk, owes, type Row } from "./feed";
+import { api, docPath, currentLanguage, t, isolate } from "@ferrum/client";
+import { Badge, Button, ButtonLink, HomeSection, HomeSkeleton, LoadFailed, PageHead, PageSplit, PageStack, Queue, QueueGrid, QueueItem, toast, useShellTitle } from "@ferrum/kit";
+import { useEntityMeta, useMe } from "@ferrum/records";
+import { getFeed, joinSpace, keys, leaveSpace } from "./api";
+import { Card } from "./Card";
+import { feed, linkOk, type Row } from "./feed";
+import { mayWrite, PostList, WriteBox } from "./Posts";
+
+const PAGE = 20;
 
 const list = (entity: string, filters: unknown[], fields: string) =>
   api.get<{ rows: Row[] }>(docPath(entity), { filters: JSON.stringify(filters), fields, limit: 200, titles: true }).then((r) => r.rows);
 
-/** A moment's day on the workspace's clock, as members read times. */
-const day = (at: unknown) => (typeof at === "string" ? formatMoment(at, { day: "numeric", month: "short", year: "numeric" }) : "");
+/** One announcement, whole: its tables (reactions, files, translations, acknowledgements) come with the record. */
+function Whole({ summary, email, offered, onChanged }: { summary: Row; email: string; offered: string[]; onChanged: () => void }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const key = ["intranet", "announcement", summary.id];
+  const q = useQuery({ queryKey: key, queryFn: ({ signal }) => api.get<Row>(docPath("Announcement", summary.id), { titles: true }, signal).then((d) => ({ ...summary, ...d })) });
+  const again = () => qc.invalidateQueries({ queryKey: key });
+  const acknowledge = async (a: Row) => {
+    setBusy(true);
+    try {
+      await api.post(docPath("Announcement", a.id, "actions", "acknowledge"), {});
+      toast(t("Acknowledged."));
+      await again();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t("That did not work."), "error");
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (q.isPending) return <p className="card card-pad text-sm text-muted-foreground" role="status">{isolate(String(summary.title ?? ""))}</p>;
+  if (q.isError) return <LoadFailed error={q.error} onRetry={() => void q.refetch()} />;
+  return <Card a={q.data} email={email} lang={currentLanguage()} offered={offered} busy={busy} onAcknowledge={(a) => void acknowledge(a)} onChanged={() => void again()} />;
+}
 
 export function Home() {
   useShellTitle(t("Intranet"));
   const qc = useQueryClient();
   const email = useMe().data?.user.email ?? "";
-  const [busy, setBusy] = useState<string | null>(null);
+  const meta = useEntityMeta("Announcement").data;
+  // The symbols come from the server's description of the react action, never from a list in this page.
+  const offered = meta?.actions.find((a) => a.name === "react")?.params?.find((p) => p.name === "symbol")?.options ?? [];
+  const [shownCount, setShownCount] = useState(PAGE);
   const q = useQuery({
     queryKey: ["intranet", "home"],
     queryFn: async () => {
       const [news, spaces] = await Promise.all([
-        list("Announcement", [["status", "=", "Published"]], "title,body,space,pinned,needs_acknowledgement,published_at,status"),
-        list("IntranetSpace", [], "space_name,description,visibility,pages_folder,active"),
+        list("Announcement", [["status", "=", "Published"]], "title,pinned,published_at,status"),
+        list("IntranetSpace", [], "space_name,description,visibility,pages_folder,active,owner,members_post"),
       ]);
-      // Tables come with a record: the acknowledgements of those that ask, the links of each space.
-      const full = (entity: string, rows: Row[]) => Promise.all(rows.map((r) => api.get<Row>(docPath(entity, r.id)).then((d) => ({ ...r, ...d }))));
-      const [asking, open] = await Promise.all([full("Announcement", news.filter((n) => n.needs_acknowledgement)), full("IntranetSpace", spaces.filter((s) => s.active !== false))]);
-      const byId = new Map(asking.map((a) => [a.id, a]));
-      return { news: feed(news.map((n) => byId.get(n.id) ?? n)), spaces: open };
+      // The spaces' tables (members, links) come with the record.
+      const open = await Promise.all(spaces.filter((s) => s.active !== false).map((s) => api.get<Row>(docPath("IntranetSpace", s.id)).then((d) => ({ ...s, ...d }))));
+      return { news: feed(news), spaces: open };
     },
     refetchInterval: 60_000,
   });
-  const head = (
-    <PageHead
-      title={t("Intranet")}
-      actions={<ButtonLink to="/e/Announcement">{t("All announcements")}</ButtonLink>}
-    />
-  );
+  const posts = useInfiniteQuery({
+    queryKey: keys.feed,
+    queryFn: ({ pageParam }) => getFeed(pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next ?? undefined,
+  });
+  const head = <PageHead title={t("Intranet")} actions={<ButtonLink to="/e/Announcement">{t("All announcements")}</ButtonLink>} />;
   if (q.isPending) return <PageStack>{head}<HomeSkeleton queues={2} /></PageStack>;
   if (q.isError) return <PageStack>{head}<LoadFailed error={q.error} onRetry={() => void q.refetch()} /></PageStack>;
 
-  const acknowledge = async (a: Row) => {
-    setBusy(a.id);
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ["intranet"] });
+  };
+  const change = async (what: Promise<unknown>) => {
     try {
-      await api.post(docPath("Announcement", a.id, "actions", "acknowledge"), {});
-      toast(t("Acknowledged."));
-      await qc.invalidateQueries({ queryKey: ["intranet", "home"] });
+      await what;
+      refresh();
     } catch (e) {
       toast(e instanceof Error ? e.message : t("That did not work."), "error");
-    } finally {
-      setBusy(null);
     }
   };
-  const titles = (r: Row) => (r._titles as Record<string, string> | undefined) ?? {};
+  const mine = (s: Row) => String(s.owner ?? "").toLowerCase() === email.toLowerCase() || (Array.isArray(s.members) ? (s.members as { user_email?: string }[]) : []).some((m) => m.user_email?.toLowerCase() === email.toLowerCase());
+  const writable = q.data.spaces.filter((s) => mayWrite(s, email)).map((s) => ({ id: s.id, name: String(s.space_name) }));
+  const allPosts = posts.data?.pages.flatMap((p) => p.posts) ?? [];
 
   return (
     <PageStack>
       {head}
       <PageSplit
         main={
-        <HomeSection title={t("News")} empty={t("Nothing new.")}>
-          <div className="flex flex-col gap-3">
-          {q.data.news.map((a) => (
-            <article key={a.id} className="card card-pad grid gap-2" aria-label={String(a.title)}>
-              <header className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-                <h3 className="text-base font-semibold">{isolate(String(a.title))}</h3>
-                <span className="flex flex-wrap items-center gap-1.5">
-                  {a.pinned ? <Badge tone="blue">{t("Pinned")}</Badge> : null}
-                  {a.space ? <Badge tone="neutral">{titles(a).space ?? t("A space")}</Badge> : null}
-                </span>
-              </header>
-              <p className="text-xs text-muted-foreground">{isolate(day(a.published_at))}</p>
-              <Markdown source={String(a.body ?? "")} />
-              {owes(a, email) ? (
-                <div>
-                  <Button size="sm" disabled={busy === a.id} onClick={() => void acknowledge(a)}>
-                    {t("Acknowledge")}
-                  </Button>
-                </div>
-              ) : acknowledgedAt(a, email) ? (
-                <p className="text-xs text-muted-foreground">{t("You acknowledged it on")} {isolate(day(acknowledgedAt(a, email)))}.</p>
-              ) : null}
-            </article>
-          ))}
-          </div>
-        </HomeSection>
+          <>
+            <HomeSection title={t("News")} empty={t("Nothing new.")}>
+              <div className="flex flex-col gap-3">
+                {q.data.news.slice(0, shownCount).map((a) => (
+                  <Whole key={a.id} summary={a} email={email} offered={offered} onChanged={refresh} />
+                ))}
+                {q.data.news.length > shownCount ? (
+                  <div>
+                    <Button variant="outline" onClick={() => setShownCount(shownCount + PAGE)}>
+                      {t("Show more")}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            </HomeSection>
+            <HomeSection title={t("From your spaces")} empty={t("Nothing from your spaces yet")}>
+              <div className="flex flex-col gap-3">
+                <WriteBox spaces={writable} onDone={refresh} />
+                {posts.isError ? <LoadFailed error={posts.error} onRetry={() => void posts.refetch()} /> : null}
+                {allPosts.length > 0 ? <PostList posts={allPosts} showSpace onChanged={refresh} /> : null}
+                {posts.hasNextPage ? (
+                  <div>
+                    <Button variant="outline" onClick={() => void posts.fetchNextPage()}>
+                      {t("Show more")}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            </HomeSection>
+          </>
         }
         aside={
-        <QueueGrid columns={1}>
-          <Queue title={t("Spaces")} count={q.data.spaces.length} empty={t("No spaces yet.")}>
-            {q.data.spaces.map((s) => {
-              const links = (Array.isArray(s.links) ? (s.links as { label?: string; url?: string }[]) : []).filter((l) => linkOk(l.url ?? ""));
-              const pages = typeof s.pages_folder === "string" && s.pages_folder;
-              return (
-                <QueueItem
-                  key={s.id}
-                  to={`/e/IntranetSpace/${s.id}`}
-                  title={isolate(String(s.space_name))}
-                  meta={s.description ? String(s.description) : undefined}
-                  trailing={s.visibility === "Members" ? <Badge tone="neutral">{t("Members")}</Badge> : undefined}
-                  action={
-                    pages || links.length > 0 ? (
+          <QueueGrid columns={1}>
+            <Queue title={t("Spaces")} count={q.data.spaces.length} empty={t("No spaces yet.")}>
+              {q.data.spaces.map((s) => {
+                const links = (Array.isArray(s.links) ? (s.links as { label?: string; url?: string }[]) : []).filter((l) => linkOk(l.url ?? ""));
+                const pages = typeof s.pages_folder === "string" && s.pages_folder;
+                const owner = String(s.owner ?? "").toLowerCase() === email.toLowerCase();
+                return (
+                  <QueueItem
+                    key={s.id}
+                    to={`/space/${s.id}`}
+                    title={isolate(String(s.space_name))}
+                    meta={s.description ? String(s.description) : undefined}
+                    trailing={s.visibility === "Members" ? <Badge tone="neutral">{t("Members")}</Badge> : undefined}
+                    action={
                       <span className="flex flex-wrap justify-end gap-1">
-                        {pages && <ButtonLink href={`/drive/${encodeURIComponent(String(s.pages_folder))}`}>{t("Pages")}</ButtonLink>}
+                        {!mine(s) && s.visibility === "Everyone" ? <Button size="sm" onClick={() => void change(joinSpace(s.id))}>{t("Join")}</Button> : null}
+                        {mine(s) && !owner ? <Button size="sm" variant="outline" onClick={() => void change(leaveSpace(s.id))}>{t("Leave")}</Button> : null}
+                        {pages ? <ButtonLink href={`/drive/${encodeURIComponent(String(s.pages_folder))}`}>{t("Pages")}</ButtonLink> : null}
                         {links.map((l) => (
                           <ButtonLink key={l.url} href={l.url ?? ""} target={l.url?.startsWith("/") ? undefined : "_blank"}>
                             {isolate(l.label ?? "")}
                           </ButtonLink>
                         ))}
                       </span>
-                    ) : undefined
-                  }
-                />
-              );
-            })}
-          </Queue>
-        </QueueGrid>
+                    }
+                  />
+                );
+              })}
+            </Queue>
+          </QueueGrid>
         }
       />
     </PageStack>

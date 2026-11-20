@@ -66,17 +66,11 @@ impl DocHook for SpaceHook {
             return Ok(());
         }
         let Some(space) = id(doc, "id") else { return Ok(()) };
-        let announcements: Vec<Uuid> =
-            sqlx::query_scalar("select id from e_announcement where tenant_id = $1 and space = $2 and status = 'Published' order by id limit 500")
-                .bind(hc.ctx.tenant)
-                .bind(space)
-                .fetch_all(&mut **hc.tx)
-                .await?;
-        for a in announcements {
-            let announcement = hc.kernel.get_tx(&sys(hc.ctx), hc.tx, "Announcement", a, true).await?;
-            crate::announcements::refresh(hc.kernel, hc.ctx, hc.tx, &announcement).await?;
-        }
-        Ok(())
+        refresh_announcements(hc, space).await
+    }
+
+    async fn action(&self, hc: &mut HookCtx<'_>, name: &str, doc: &Doc, params: &Value) -> Result<Option<Value>> {
+        crate::community::action(hc, name, doc, params).await
     }
 
     async fn validate(&self, _hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
@@ -90,5 +84,34 @@ impl DocHook for SpaceHook {
             errors.push(FieldError::new("pages_folder", "must be a Drive folder's id"));
         }
         if errors.is_empty() { Ok(()) } else { Err(Error::Validation(errors)) }
+    }
+}
+
+/// Brings the recipients of the announcements published to a space up to date with who is in it now, in `hc`'s
+/// transaction.
+pub(crate) async fn refresh_announcements(hc: &mut HookCtx<'_>, space: Uuid) -> Result<()> {
+    let announcements: Vec<Uuid> = sqlx::query_scalar("select id from e_announcement where tenant_id = $1 and space = $2 and status = 'Published' order by id limit 500")
+        .bind(hc.ctx.tenant)
+        .bind(space)
+        .fetch_all(&mut **hc.tx)
+        .await?;
+    for a in announcements {
+        let announcement = hc.kernel.get_tx(&sys(hc.ctx), hc.tx, "Announcement", a, true).await?;
+        crate::announcements::refresh(hc.kernel, hc.ctx, hc.tx, &announcement).await?;
+    }
+    Ok(())
+}
+
+/// A post is written by the space's Post action alone: the record refuses anyone else.
+pub struct PostHook;
+
+#[async_trait]
+impl DocHook for PostHook {
+    fn name(&self) -> &'static str {
+        "intranet.post"
+    }
+
+    async fn validate(&self, hc: &mut HookCtx<'_>, _doc: &Doc) -> Result<()> {
+        if hc.ctx.is_system { Ok(()) } else { Err(Error::Forbidden("posts are written with the space's Post action".into())) }
     }
 }

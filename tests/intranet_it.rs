@@ -119,7 +119,8 @@ async fn boot_with(slug: &str, extras: &[&str]) -> T {
     let catalog = Catalog::from_packages(packages).expect("catalog");
     let mut hooks = HookRegistry::default();
     ferrum_domain::register(&mut hooks);
-    ferrum_app_intranet::register(&mut hooks);
+    // As the server registers an app: inside `hooks.app`, which gives it its handle for calling other apps' operations.
+    hooks.app("intranet", &["intranet".to_string(), "intranet_campaigns".to_string(), "intranet_people".to_string()], |h| ferrum_app_intranet::register(h));
     if newsletter {
         hooks.register("MarketingTopic", Arc::new(TopicDouble));
     }
@@ -1182,31 +1183,32 @@ static STAFF: Mutex<Option<Vec<(String, String, String, String)>>> = Mutex::new(
 /// both), answering as the description in the owner's notes says.
 fn hr_double() -> ferrum_meta::Package {
     let mut files = std::collections::BTreeMap::new();
-    files.insert("package.yaml".to_string(), "package: hr\nversion: 0.9.9\nlabel: People (test double)\ndepends: [core]\n".to_string());
     files.insert(
-        "entities/company.yaml".to_string(),
-        r#"- name: Company
-  label: Company
-  kind: master
-  title_field: company_name
-  fields:
-    - {name: company_name, type: data, required: true}
-  actions:
-    - name: people
-      label: People
-      permission: read
-      read_only: true
-      hidden: true
-      params:
-        - {name: department, label: Department, type: data}
-        - {name: branch, label: Branch, type: data}
-        - {name: designation, label: Designation, type: data}
-        - {name: q, label: Name, type: data}
-        - {name: limit, label: Limit, type: int}
-      contract:
-        effect: query
-        completion: "What the people directory shows"
-        returns: {type: object, properties: {people: {type: array}, truncated: {type: boolean}}}
+        "package.yaml".to_string(),
+        r#"package: hr
+version: 0.9.9
+label: People (test double)
+depends: [core]
+overlays:
+  - entity: Company
+    ops:
+      - op: add_action
+        action:
+          name: people
+          label: People
+          permission: read
+          read_only: true
+          hidden: true
+          params:
+            - {name: department, label: Department, type: data}
+            - {name: branch, label: Branch, type: data}
+            - {name: designation, label: Designation, type: data}
+            - {name: q, label: Name, type: data}
+            - {name: limit, label: Limit, type: int}
+          contract:
+            effect: query
+            completion: "What the people directory shows"
+            returns: {type: object, properties: {people: {type: array}, truncated: {type: boolean}}}
 "#
         .to_string(),
     );

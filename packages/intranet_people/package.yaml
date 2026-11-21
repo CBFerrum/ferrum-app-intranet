@@ -7,11 +7,3 @@ depends: [intranet, hr]
 uses:
   - {capability: hr.company.people, version: "^0"}
 
-# Whoever reads the news may ask for the directory: the rule names only People's one operation, not the company.
-roles:
-  - name: Intranet Member
-    permissions:
-      - {entity: Company, actions: [people]}
-  - name: Intranet Editor
-    permissions:
-      - {entity: Company, actions: [people]}

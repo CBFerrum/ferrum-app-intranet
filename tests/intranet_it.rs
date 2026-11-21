@@ -38,8 +38,12 @@ impl T {
         self.k.get(&self.admin, entity, id, false).await.unwrap_or_else(|e| panic!("get {entity}: {e:?}"))
     }
     async fn user(&self, email: &str, roles: &[&str]) -> Ctx {
+        self.user_as(email, roles, false).await
+    }
+    /// A person who may ask People's operation: HR's own package grants that to the roles it names; here, an administrator.
+    async fn user_as(&self, email: &str, roles: &[&str], admin: bool) -> Ctx {
         let roles: Vec<String> = roles.iter().map(|r| r.to_string()).collect();
-        let id = self.k.create_user(&self.admin, email, email, Some("Correct-Horse-9"), &roles, false).await.expect("user");
+        let id = self.k.create_user(&self.admin, email, email, Some("Correct-Horse-9"), &roles, admin).await.expect("user");
         let s = self.k.login(&self.slug, email, "Correct-Horse-9").await.expect("login");
         self.k.load_ctx(self.tenant, id, Some(s.token_version), "it".into()).await.expect("ctx")
     }
@@ -1256,8 +1260,8 @@ fn staff(list: &[(&str, &str, &str)]) {
 fn people_and_audiences_by_department() {
     run(async {
         let t = boot_with("people", &["people"]).await;
-        let editor = t.user("comms@acme.test", &["Intranet Editor"]).await;
-        let ana = t.user("ana@acme.test", &["Intranet Member"]).await;
+        let editor = t.user_as("comms@acme.test", &["Intranet Editor"], true).await;
+        let ana = t.user_as("ana@acme.test", &["Intranet Member"], true).await;
         let ben = t.user("ben@acme.test", &["Intranet Member"]).await;
         let chen = t.user("chen@acme.test", &["Intranet Member"]).await;
         let inr = t.k.list(&t.admin, "Currency", &ListQuery::default()).await.expect("currencies").rows.remove(0);

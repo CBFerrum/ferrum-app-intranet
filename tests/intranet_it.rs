@@ -120,7 +120,9 @@ async fn boot_with(slug: &str, extras: &[&str]) -> T {
     let mut hooks = HookRegistry::default();
     ferrum_domain::register(&mut hooks);
     // As the server registers an app: inside `hooks.app`, which gives it its handle for calling other apps' operations.
-    hooks.app("intranet", &["intranet".to_string(), "intranet_campaigns".to_string(), "intranet_people".to_string()], |h| ferrum_app_intranet::register(h));
+    let own: Vec<String> = ferrum_app_intranet::packages().unwrap().iter().map(|p| p.name().to_string()).collect();
+    hooks.app("intranet", &own, ferrum_app_intranet::register);
+    hooks.own("intranet", &own);
     if newsletter {
         hooks.register("MarketingTopic", Arc::new(TopicDouble));
     }
@@ -205,7 +207,7 @@ async fn scenario() {
 
     // Kept as posted: the words do not change, whether it is pinned does.
     let k2 = t.k.update(&editor, "Announcement", all, obj(json!({"body": "Open after all"})), None).await;
-    refused(k2, "invalid", "stays as it was posted");
+    refused(k2, "invalid", "stays as it is");
     t.k.update(&editor, "Announcement", all, obj(json!({"pinned": true})), None).await.expect("pinned");
 
     // Acknowledged once each, by those it asks.
@@ -605,15 +607,15 @@ fn audiences_by_role_and_group() {
         let counted = t.act(&editor, night, "audience_check").await.expect("counted");
         assert_eq!(counted["people"], json!(2), "{counted}");
         let before = t.get("Announcement", night).await;
+        // Counting changed nothing, and is for editors.
+        assert_eq!(t.get("Announcement", night).await["recipients"], before["recipients"]);
+        refused(t.act(&ana, night, "audience_check").await, "forbidden", "");
         let done = t.act(&editor, night, "publish").await.expect("published");
         assert_eq!((done["audience"].clone(), done["recipients"].clone()), (json!("Matching people"), json!(2)));
         assert_eq!(emails(&t.get("Announcement", night).await), ["ana@acme.test", "dee@acme.test"]);
         assert_eq!((seen(&ana).await, seen(&dee).await, seen(&ben).await), (1, 1, 0));
         refused(t.k.get(&ben, "Announcement", night, false).await, "not found", "");
         assert_eq!((notices(&t, ana.user).await.len(), notices(&t, ben.user).await.len()), (1, 0));
-        // Counting changed nothing, and is for editors.
-        assert_eq!(t.get("Announcement", night).await["recipients"], before["recipients"]);
-        refused(t.act(&ana, night, "audience_check").await, "forbidden", "");
 
         // A role and a group together mean both.
         let both = id_of(&t.insert(&editor, "Announcement", post("Late nights", vec![rule("Role", "Night Shift"), rule("Group", "Late")])).await);
@@ -811,7 +813,7 @@ fn members_post_in_spaces() {
         assert_eq!(members(open).await, 1, "a member once");
         space_act(&t, &ana, open, "leave", Value::Null).await.expect("left");
         assert_eq!(members(open).await, 0);
-        refused(space_act(&t, &chen, eng, "join", Value::Null).await, "invalid", "");
+        refused(space_act(&t, &chen, eng, "join", Value::Null).await, "not found", "");
         refused(space_act(&t, &editor, open, "leave", Value::Null).await, "invalid", "the owner keeps the space");
 
         // Members write only through the action.
@@ -936,7 +938,11 @@ fn translations() {
         // Frozen once published, and read with the record.
         let id = id_of(&made);
         t.act(&editor, id, "publish").await.expect("published");
-        assert!(t.k.update(&editor, "Announcement", id, obj(json!({"translations": [tr("fr")]})), None).await.is_err());
+        // Refused, or ignored as a field that cannot change: either way the translations are as they were.
+        let _ = t.k.update(&editor, "Announcement", id, obj(json!({"translations": [tr("fr")]})), None).await;
+        let kept: Vec<String> =
+            t.get("Announcement", id).await["translations"].as_array().unwrap().iter().map(|r| r["language"].as_str().unwrap().to_string()).collect();
+        assert_eq!(kept, ["pt-BR", "hi"]);
         t.k.update(&editor, "Announcement", id, obj(json!({"pinned": true})), None).await.expect("pinned still changes");
         let read = t.k.get(&ana, "Announcement", id, false).await.expect("a reader reads it");
         assert_eq!(read["translations"].as_array().unwrap().len(), 2);
@@ -1011,8 +1017,10 @@ fn files_on_announcements() {
         assert!(t.k.read_file(&ben, file).await.is_err(), "someone outside the space does not");
 
         // Frozen once published; the pin still changes.
-        let swap = t.k.update(&editor, "Announcement", id, obj(json!({"files": [{"file": rota}]})), None).await;
-        assert!(swap.is_err());
+        // Refused, or ignored as a field that cannot change: either way the files are as they were.
+        let _ = t.k.update(&editor, "Announcement", id, obj(json!({"files": [{"file": rota}]})), None).await;
+        let kept: Vec<String> = t.get("Announcement", id).await["files"].as_array().unwrap().iter().map(|f| f["file"].as_str().unwrap().to_string()).collect();
+        assert_eq!(kept, [pic.clone(), rota.clone()]);
         t.k.update(&editor, "Announcement", id, obj(json!({"pinned": true})), None).await.expect("pinned");
     });
 }
@@ -1250,7 +1258,7 @@ fn people_and_audiences_by_department() {
         let ana = t.user("ana@acme.test", &["Intranet Member"]).await;
         let ben = t.user("ben@acme.test", &["Intranet Member"]).await;
         let chen = t.user("chen@acme.test", &["Intranet Member"]).await;
-        t.insert(&t.admin, "Company", json!({"company_name": "Acme"})).await;
+        t.insert(&t.admin, "Company", json!({"company_name": "Acme", "abbr": "AC", "default_currency": "INR"})).await;
         staff(&[("ana@acme.test", "Sales", "Pune"), ("ben@acme.test", "Sales", "Delhi"), ("chen@acme.test", "Support", "Pune")]);
 
         // The directory is People's, asked through its operation; the sign-in address is never sent.

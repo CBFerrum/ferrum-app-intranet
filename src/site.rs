@@ -44,7 +44,7 @@ impl Site for IntranetSite {
                 let space: Uuid = space.parse().map_err(|_| Error::NotFound("space".into()))?;
                 // As the person: someone who may not read the space is told it is not there.
                 let doc = k.get(user, "IntranetSpace", space, false).await?;
-                let (posts, next) = posts_of(k, user, &[(space, doc.clone())], before, limit).await?;
+                let (posts, next) = posts_of(k, user, &[(space, doc.clone())], before, limit, true).await?;
                 let me = user.email.to_lowercase();
                 let role = in_space(&doc, &me);
                 json!({"posts": posts, "member": matches!(role, Role::Owner | Role::Editor | Role::Member), "can_post": can_post(&doc, role), "next": next})
@@ -59,7 +59,7 @@ impl Site for IntranetSite {
                         spaces.push(doc);
                     }
                 }
-                let (posts, next) = posts_of(k, user, &spaces, before, limit).await?;
+                let (posts, next) = posts_of(k, user, &spaces, before, limit, false).await?;
                 json!({"posts": posts, "next": next})
             }
             ["people"] => directory(k, user, &req).await?,
@@ -101,7 +101,14 @@ async fn my_spaces(k: &Kernel, user: &Ctx) -> Result<Vec<Uuid>> {
 /// for the next page, if there is one.
 // ponytail: paged by time alone, so posts made in the same microsecond at a page's edge could be skipped; a
 // (time, id) cursor if that is ever seen.
-async fn posts_of(k: &Kernel, user: &Ctx, spaces: &[(Uuid, Doc)], before: Option<DateTime<Utc>>, limit: i64) -> Result<(Vec<Value>, Option<String>)> {
+async fn posts_of(
+    k: &Kernel,
+    user: &Ctx,
+    spaces: &[(Uuid, Doc)],
+    before: Option<DateTime<Utc>>,
+    limit: i64,
+    with_removed: bool,
+) -> Result<(Vec<Value>, Option<String>)> {
     if spaces.is_empty() {
         return Ok((vec![], None));
     }
@@ -115,7 +122,7 @@ async fn posts_of(k: &Kernel, user: &Ctx, spaces: &[(Uuid, Doc)], before: Option
     .bind(&ids)
     .bind(before)
     .bind(limit + 1)
-    .bind(spaces.len() == 1)
+    .bind(with_removed)
     .fetch_all(&mut *tx)
     .await?;
     // The author's address is a column of its own: asked for with the posts it belongs to.

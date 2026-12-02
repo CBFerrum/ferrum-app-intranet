@@ -8,6 +8,7 @@
 - name: Newsletter
   label: Newsletter
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: intranet
   title_field: title
   description: "Chosen announcements sent to colleagues by email, once, through a Campaigns topic."
@@ -30,7 +31,9 @@
       condition: "doc.status == 'Draft'"
       confirm: "Send this newsletter? It is sent once and cannot be changed afterwards."
       contract:
-        effect: transactional_action
+        effect: external_effect
+        unknown_outcome: reconcile
+        agent: {money: false, destructive: false, decides: true}
         returns: {type: object, properties: {status: {type: string}, accepted: {type: integer}, skipped: {type: integer}}}
         completion: "The newsletter is Sent: Campaigns has taken the mail for the addresses counted in accepted and queued it; delivery is Campaigns' and is not confirmed here"
   list: {columns: [title, status, sent_at, accepted], sort: created_at desc}

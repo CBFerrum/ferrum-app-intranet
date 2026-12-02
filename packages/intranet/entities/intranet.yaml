@@ -16,6 +16,7 @@
   label: Space
   label_plural: Spaces
   kind: master
+  agent: {money: false, decides: [owner, visibility, members], sends: false}
   module: intranet
   title_field: space_name
   description: "A team's or a topic's place: who is in it, its pages (a Drive folder, written in Docs) and its links. A members-only space, and what is announced in it, is seen by its owner and members."
@@ -39,6 +40,7 @@
       condition: "doc.visibility == 'Everyone' && doc.active"
       contract:
         effect: transactional_action
+        agent: {money: false, destructive: false, decides: false}
         returns: {type: object, properties: {member: {type: boolean}}}
         completion: "The caller is a member of the space once; joining again changes nothing"
         compensate_with: leave
@@ -47,6 +49,7 @@
       permission: read
       contract:
         effect: transactional_action
+        agent: {money: false, destructive: false, decides: false}
         returns: {type: object, properties: {member: {type: boolean}}}
         completion: "The caller is no longer in the space's members, and no longer reads what was announced to its people; its owner cannot leave"
     - name: post
@@ -58,6 +61,7 @@
         - {name: body, type: text, label: Post, required: true, description: "Markdown; up to 10000 characters"}
       contract:
         effect: transactional_action
+        agent: {money: false, destructive: false, decides: false}
         returns: {type: object, properties: {post: {type: string, format: uuid}, told: {type: integer}}}
         completion: "The post is in the space and each other person of the space (up to 2000; a larger space is a broadcast: use an announcement) has a notification of kind intranet.post, as they chose to receive it"
     - name: remove_post
@@ -69,12 +73,14 @@
         - {name: reason, type: text, label: Reason, required: true}
       contract:
         effect: transactional_action
+        agent: {money: false, destructive: true, decides: true}
         returns: {type: object, properties: {removed: {type: boolean}}}
         completion: "The post is marked removed with who removed it and why; readers no longer see its text"
 
 - name: SpacePost
   label: Post
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: intranet
   title_field: author_name
   owner_fields: [author]
@@ -139,6 +145,7 @@
   label: Announcement
   label_plural: Announcements
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: intranet
   title_field: title
   description: "News for everyone, for a space's members, or for the people who hold given roles and groups, kept current as people join and leave. Scheduled, it is published at its time. Published, it stays as it was posted, and those it asks acknowledge it once; archived after the day it expires."
@@ -175,6 +182,7 @@
       confirm: "Publish this announcement? Once published it stays as it is."
       contract:
         effect: transactional_action
+        agent: {money: false, destructive: false, decides: true}
         returns: {type: object, properties: {status: {type: string}, audience: {type: string}, recipients: {type: integer}, told: {type: integer}}}
         completion: "The announcement is Published to its audience and every active person of that audience who may read it has a notification of kind intranet.announcement, kept as they chose to receive it; emails and pushes leave after the commit and their delivery is not confirmed"
     - name: schedule
@@ -183,6 +191,7 @@
       condition: "doc.status == 'Draft' && doc.publish_at != null"
       contract:
         effect: transactional_action
+        agent: {money: false, destructive: false, decides: true}
         returns: {type: object, properties: {status: {type: string}, publish_at: {type: string}}}
         completion: "The announcement is Scheduled: it is published at its time by the upkeep, once, as Publish would; until then only editors see it"
         compensate_with: unschedule
@@ -192,6 +201,7 @@
       condition: "doc.status == 'Scheduled'"
       contract:
         effect: transactional_action
+        agent: {money: false, destructive: false, decides: false}
         returns: {type: object, properties: {status: {type: string}}}
         completion: "The announcement is a Draft again and will not be published by itself"
     - name: audience_check
@@ -211,6 +221,7 @@
         - {name: symbol, type: select, label: Reaction, options: ["👍", "❤️", "🎉", "👏", "💡", "🙏"], description: "Empty: take my reaction back"}
       contract:
         effect: transactional_action
+        agent: {money: false, destructive: false, decides: false}
         returns: {type: object, properties: {symbol: {type: string}, counts: {type: object}}}
         completion: "The caller has at most one reaction on the announcement: the symbol given, or none when it was empty or the same as before"
     - name: archive
@@ -220,6 +231,7 @@
       confirm: "Archive this announcement? It leaves the news, and is not published again."
       contract:
         effect: transactional_action
+        agent: {money: false, destructive: true, decides: false}
         returns: {type: object, properties: {status: {type: string}}}
         completion: "The announcement is Archived and no longer in anyone's news"
     - name: acknowledge
@@ -228,5 +240,6 @@
       condition: "doc.status == 'Published' && doc.needs_acknowledgement"
       contract:
         effect: transactional_action
+        agent: {money: false, destructive: false, decides: true}
         returns: {type: object, properties: {acknowledged_at: {type: string}, already: {type: boolean}}}
         completion: "The caller's acknowledgement is on the announcement once, with when; already is true when it was there before"

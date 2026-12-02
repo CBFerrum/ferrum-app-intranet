@@ -125,7 +125,8 @@ async fn boot_with(slug: &str, extras: &[&str]) -> T {
             .filter(|p| (newsletter || p.manifest.package != "intranet_campaigns") && (people || p.manifest.package != "intranet_people")),
     );
     if people {
-        packages.push(hr_double());
+        // The real People app (its package `hr` alone: the connectors to ERP and payroll are not needed here).
+        packages.extend(ferrum_app_hr::packages().expect("hr packages").into_iter().filter(|p| p.name() == "hr"));
     }
     if newsletter {
         // The real Campaigns, with the Mail app it sends through (not its connectors to CRM and ERP).
@@ -148,7 +149,14 @@ async fn boot_with(slug: &str, extras: &[&str]) -> T {
         hooks.own("campaigns", &campaigns);
     }
     if people {
-        hooks.register("Company", Arc::new(CompanyDouble));
+        // In front of People's own hook on Company: a switch that makes the directory refuse, to see what the upkeep does
+        // when People does not answer. It answers nothing otherwise.
+        hooks.register("Company", Arc::new(PeopleSwitch));
+        hooks.app("hr", &["hr".to_string()], ferrum_app_hr::register);
+        hooks.own("hr", &["hr".to_string()]);
+        for source in ferrum_app_hr::reports() {
+            ferrum_domain::reports::add_source(source);
+        }
     }
     let settings = KernelSettings::default();
     let k = Kernel::boot(db, catalog, hooks, settings, None).await.expect("boot");
@@ -1202,91 +1210,64 @@ fn without_the_connector_there_is_no_newsletter() {
 
 // ───────────────────────────── People: the directory and audiences by department ─────────────────────────────
 
-/// The employees the stand-in for People answers with: (user, name, department, branch); `None` makes it refuse.
-static STAFF: Mutex<Option<Vec<(String, String, String, String)>>> = Mutex::new(None);
+/// Whether People is made to refuse (see [`PeopleSwitch`]).
+static PEOPLE_REFUSES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// A stand-in for People's `hr.company.people` (the real one is HR's; its end-to-end test belongs to the landing of
-/// both), answering as the description in the owner's notes says.
-fn hr_double() -> ferrum_meta::Package {
-    let mut files = std::collections::BTreeMap::new();
-    files.insert(
-        "package.yaml".to_string(),
-        r#"package: hr
-version: 0.9.9
-label: People (test double)
-depends: [core]
-overlays:
-  - entity: Company
-    ops:
-      - op: add_action
-        action:
-          name: people
-          label: People
-          permission: read
-          read_only: true
-          hidden: true
-          params:
-            - {name: department, label: Department, type: data}
-            - {name: branch, label: Branch, type: data}
-            - {name: designation, label: Designation, type: data}
-            - {name: q, label: Name, type: data}
-            - {name: limit, label: Limit, type: int}
-          contract:
-            effect: query
-            completion: "What the people directory shows"
-            returns: {type: object, properties: {people: {type: array}, truncated: {type: boolean}}}
-"#
-        .to_string(),
-    );
-    ferrum_meta::catalog::load_package_files(&files).expect("hr double")
-}
-
-struct CompanyDouble;
+struct PeopleSwitch;
 
 #[async_trait::async_trait]
-impl ferrum_kernel::DocHook for CompanyDouble {
-    async fn action(&self, _hc: &mut ferrum_kernel::HookCtx<'_>, name: &str, _doc: &Doc, params: &Value) -> Result<Option<Value>, Error> {
-        if name != "people" {
-            return Ok(None);
+impl ferrum_kernel::DocHook for PeopleSwitch {
+    async fn action(&self, _hc: &mut ferrum_kernel::HookCtx<'_>, name: &str, _doc: &Doc, _params: &Value) -> Result<Option<Value>, Error> {
+        if name == "people" && PEOPLE_REFUSES.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(Error::Unavailable("People does not answer".into()));
         }
-        let staff = STAFF.lock().unwrap().clone().ok_or_else(|| Error::Forbidden("People does not answer".into()))?;
-        let want = |k: &str| params.get(k).and_then(Value::as_str).map(str::to_lowercase);
-        let people: Vec<Value> = staff
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, name, dept, branch))| {
-                want("department").is_none_or(|d| d == dept.to_lowercase()) && want("branch").is_none_or(|b| b == branch.to_lowercase()) && want("q").is_none_or(|q| name.to_lowercase().contains(&q))
-            })
-            .map(|(i, (user, name, dept, branch))| json!({"employee": Uuid::from_u128(i as u128 + 1), "name": name, "designation": "Engineer", "department": dept, "branch": branch, "manager": null, "email": user, "user": user}))
-            .collect();
-        Ok(Some(json!({"people": people, "truncated": false})))
+        Ok(None)
     }
-}
-
-fn staff(list: &[(&str, &str, &str)]) {
-    *STAFF.lock().unwrap() =
-        Some(list.iter().map(|(u, d, b)| (u.to_string(), u.split('@').next().unwrap().to_string(), d.to_string(), b.to_string())).collect());
 }
 
 #[test]
 fn people_and_audiences_by_department() {
     run(async {
         let t = boot_with("people", &["people"]).await;
+        PEOPLE_REFUSES.store(false, std::sync::atomic::Ordering::SeqCst);
         let editor = t.user_as("comms@acme.test", &["Intranet Editor"], true).await;
         let ana = t.user_as("ana@acme.test", &["Intranet Member"], true).await;
         let ben = t.user("ben@acme.test", &["Intranet Member"]).await;
         let chen = t.user("chen@acme.test", &["Intranet Member"]).await;
         let inr = t.k.list(&t.admin, "Currency", &ListQuery::default()).await.expect("currencies").rows.remove(0);
-        t.insert(&t.admin, "Company", json!({"company_name": "Acme", "abbr": "AC", "default_currency": inr["id"]})).await;
-        staff(&[("ana@acme.test", "Sales", "Pune"), ("ben@acme.test", "Sales", "Delhi"), ("chen@acme.test", "Support", "Pune")]);
+        let company = t.insert(&t.admin, "Company", json!({"company_name": "Acme", "abbr": "AC", "default_currency": inr["id"]})).await;
+        let mut ids = HashMap::new();
+        for d in ["Sales", "Support"] {
+            ids.insert(d, t.insert(&t.admin, "Department", json!({"department_name": d, "company": company["id"]})).await["id"].clone());
+        }
+        for b in ["Pune", "Delhi"] {
+            ids.insert(b, t.insert(&t.admin, "Branch", json!({"branch_name": b})).await["id"].clone());
+        }
+        let hire = |first: &'static str, dept: &'static str, branch: &'static str| {
+            let (t, company, dept, branch) = (&t, company["id"].clone(), ids[dept].clone(), ids[branch].clone());
+            async move {
+                let user = format!("{}@acme.test", first.to_lowercase());
+                t.insert(
+                    &t.admin,
+                    "Employee",
+                    json!({"first_name": first, "last_name": "Test", "company": company, "date_of_joining": "2024-06-01", "user": user, "department": dept, "branch": branch, "company_email": format!("{}@work.test", first.to_lowercase())}),
+                )
+                .await
+            }
+        };
+        hire("Ana", "Sales", "Pune").await;
+        let ben_emp = hire("Ben", "Sales", "Delhi").await;
+        let chen_emp = hire("Chen", "Support", "Pune").await;
 
-        // The directory is People's, asked through its operation; the sign-in address is never sent.
+        // The directory is People's, asked as the person (an administrator here: People lets a workspace role naming its
+        // action or an administrator ask); neither the sign-in address nor a phone is sent. Someone People does not let ask has none.
         let dir = call(&t, &ana, "/people").await.expect("directory");
-        assert_eq!((dir["available"].clone(), dir["people"].as_array().unwrap().len()), (json!(true), 3));
+        assert_eq!((dir["available"].clone(), dir["people"].as_array().unwrap().len()), (json!(true), 3), "{dir}");
         assert!(dir["people"][0].get("user").is_none());
         assert_eq!(call(&t, &ana, "/people?department=sales").await.unwrap()["people"].as_array().unwrap().len(), 2);
+        assert_eq!(call(&t, &ben, "/people").await.expect("answers")["available"], json!(false), "a member People does not let ask has no directory");
 
-        // A department reaches its people who sign in; with a role it means both.
+        // A department reaches its people who sign in, asked as the system (it needs the sign-in address); with a role it means both.
         let rule = |kind: &str, value: &str| json!({"kind": kind, "value": value});
         let post = |title: &str, rules: Vec<Value>| json!({"title": title, "body": "x", "audience_rules": rules});
         let sales = id_of(&t.insert(&editor, "Announcement", post("Sales news", vec![rule("Department", "Sales")])).await);
@@ -1296,17 +1277,20 @@ fn people_and_audiences_by_department() {
             e.sort();
             e
         };
-        assert_eq!(emails(&t.get("Announcement", sales).await), ["ana@acme.test", "ben@acme.test"]);
+        assert_eq!(emails(&t.get("Announcement", sales).await), ["ana@acme.test", "ben@acme.test"], "the editor needs no right on People to name a department");
         assert!(t.k.get(&chen, "Announcement", sales, false).await.is_err());
 
         // A transfer moves it at the upkeep; a refusal by People leaves the recipients as they were.
-        staff(&[("ana@acme.test", "Sales", "Pune"), ("ben@acme.test", "Support", "Delhi"), ("chen@acme.test", "Sales", "Pune")]);
+        t.k.update(&t.admin, "Employee", id_of(&ben_emp), obj(json!({"department": ids["Support"]})), None).await.expect("transferred");
+        t.k.update(&t.admin, "Employee", id_of(&chen_emp), obj(json!({"department": ids["Sales"]})), None).await.expect("transferred");
         ferrum_app_intranet::maintenance(&t.k, t.tenant).await.expect("upkeep");
         assert_eq!(emails(&t.get("Announcement", sales).await), ["ana@acme.test", "chen@acme.test"]);
         assert!(t.k.get(&ben, "Announcement", sales, false).await.is_err());
-        *STAFF.lock().unwrap() = None;
+        PEOPLE_REFUSES.store(true, std::sync::atomic::Ordering::SeqCst);
+        t.k.update(&t.admin, "Employee", id_of(&ben_emp), obj(json!({"department": ids["Sales"]})), None).await.expect("transferred back");
         let _ = ferrum_app_intranet::maintenance(&t.k, t.tenant).await;
-        assert_eq!(emails(&t.get("Announcement", sales).await), ["ana@acme.test", "chen@acme.test"], "People did not answer: nobody was taken away");
+        assert_eq!(emails(&t.get("Announcement", sales).await), ["ana@acme.test", "chen@acme.test"], "People did not answer: nobody was taken away or added");
+        PEOPLE_REFUSES.store(false, std::sync::atomic::Ordering::SeqCst);
     });
 }
 

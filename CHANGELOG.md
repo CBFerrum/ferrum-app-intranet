@@ -14,7 +14,7 @@ Needs Ferrum 0.4.0 and a platform with the gate's contracts. New entities and fi
 - **Members post in spaces,** join open spaces and leave, and read a feed of their spaces; a space can let only its owner and editors write. Removed posts stay, with who removed them and why.
 - **A space has a page:** its posts, links and people, and its pages listed from Drive and opened in Docs.
 - **Newsletter** (package `intranet_campaigns`, with Campaigns 0.8): chosen announcements for everyone, sent once through Campaigns' `send_issue`, which keeps who unsubscribed.
-- **People** (package `intranet_people`): a directory and audiences by department, branch or designation, asked of People's `hr.company.people` as the reader. HR has not landed that operation yet: until it does the package is tested against a stand-in and its range for the operation is a placeholder.
+- **People** (package `intranet_people`, with HR 0.25.3): a directory, asked as the reader, and audiences by department, branch or designation, matched as the system through HR's `hr.company.people`. Who may see the directory is People's rule (a workspace role naming the action, an administrator, or read on Company).
 - **Pictures, files and video** on an announcement; **translations** shown in the reader's language with the original a press away.
 
 ## 0.2.0

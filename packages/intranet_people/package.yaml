@@ -5,5 +5,5 @@ description: The people directory in Intranet, and announcements for a departmen
 depends: [intranet, hr]
 # HR's operation it calls through the platform's gate (src/people.rs), at the version it was built for.
 uses:
-  - {capability: hr.company.people, version: "^0"}
+  - {capability: hr.company.people, version: "^0.13.2"}
 

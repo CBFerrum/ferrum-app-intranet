@@ -180,9 +180,13 @@ async fn directory(k: &Kernel, user: &Ctx, req: &SiteRequest) -> Result<Value> {
     }
     filter.insert("limit".into(), json!(crate::people::MOST + 1));
     let mut tx = k.db.tenant_tx(user.tenant).await?;
-    let found = crate::people::people(k, user, &mut tx, Value::Object(filter)).await;
+    let found = crate::people::people(k, user, &mut tx, Value::Object(filter), false).await;
     tx.commit().await?;
-    let mut found = found?.unwrap_or_default();
+    // People's rule on who may ask decides: someone it does not let ask has no directory here.
+    let mut found = match found {
+        Err(Error::Forbidden(_)) => return Ok(json!({"available": false, "people": [], "truncated": false})),
+        other => other?.unwrap_or_default(),
+    };
     found.sort_by_key(|p| p.get("name").and_then(Value::as_str).unwrap_or_default().to_lowercase());
     let truncated = found.len() > crate::people::MOST;
     let shown: Vec<Value> = found

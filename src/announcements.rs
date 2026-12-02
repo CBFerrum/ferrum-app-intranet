@@ -399,7 +399,7 @@ async fn matching(k: &Kernel, ctx: &Ctx, tx: &mut Tx, rules: &[(String, String)]
     }
     if !hr.is_empty() {
         hr.insert("limit".into(), json!(5000));
-        let found = crate::people::people(k, ctx, tx, Value::Object(hr)).await?;
+        let found = crate::people::people(k, ctx, tx, Value::Object(hr), true).await?;
         let Some(found) = found else {
             return Err(Error::invalid("audiences by department, place or designation need the Intranet and People connector"));
         };

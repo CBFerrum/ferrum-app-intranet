@@ -23,19 +23,26 @@ pub(crate) fn available(ctx: &Ctx) -> bool {
 }
 
 /// People matching `filter` (`department`, `branch`, `designation`, `q`, `limit`), from every company of the workspace,
-/// each once; `None` when the connector is not installed. A refusal by People is returned as it came.
-pub(crate) async fn people(k: &Kernel, ctx: &Ctx, tx: &mut Tx, filter: Value) -> Result<Option<Vec<Value>>> {
+/// each once; `None` when the connector is not installed. `as_system`: the audience rules ask as the system (they need
+/// the sign-in address People gives only to a caller who reads it on every employee, and show it to no one); the
+/// directory asks as the person, so People's own rule on who may call decides. A refusal by People comes back as it
+/// came (forbidden stays forbidden).
+pub(crate) async fn people(k: &Kernel, ctx: &Ctx, tx: &mut Tx, filter: Value, as_system: bool) -> Result<Option<Vec<Value>>> {
     if !available(ctx) {
         return Ok(None);
     }
     let handle = keys::handle(k)?;
+    let asker = if as_system { sys(ctx) } else { ctx.clone() };
     let companies = k.find_tx(&sys(ctx), tx, "Company", &[], Some("created_at asc"), MOST_COMPANIES).await?;
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for company in companies {
         let Some(company) = id(&company, "id") else { continue };
         let inv = Invocation::new(PEOPLE, json!({"id": company, "params": filter}));
-        let answer = k.call_tx(&handle, ctx, tx, &inv).await.map_err(|e| Error::Unavailable(format!("People did not answer: {e}")))?;
+        let answer = k.call_tx(&handle, &asker, tx, &inv).await.map_err(|e| match e {
+            Error::Forbidden(_) => e,
+            other => Error::Unavailable(format!("People did not answer: {other}")),
+        })?;
         for p in answer.result.get("people").and_then(Value::as_array).cloned().unwrap_or_default() {
             if p.get("employee").and_then(Value::as_str).is_some_and(|e| seen.insert(e.to_string())) {
                 out.push(p);

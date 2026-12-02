@@ -11,6 +11,6 @@ homepage: https://github.com/CBFerrum/ferrum-app-intranet
 support: https://github.com/CBFerrum/ferrum-app-intranet/issues
 runtime: native
 platform: ">=0.4.0, <0.5"
-requires: {intranet: ">=0.3", hr: ">=0"}
+requires: {intranet: ">=0.3", hr: ">=0.25.3"}
 packages: [intranet_people]
 uninstall: ask

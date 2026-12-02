@@ -46,7 +46,7 @@ Intranet gives a company a news page and a place for each team. Editors post ann
 | 🔗 Depends on | Ferrum `>=0.4.0, <0.5` |
 | 🤝 Works with | Docs and Drive (a space's pages), Ferrum notifications; Campaigns (newsletters) and People (the directory and department audiences) through their own connector packages |
 | 🌍 Languages | English, Arabic and Hindi (translated by a model, to be reviewed by native speakers) |
-| 🧪 Tests | 2 library tests and 17 scenario tests against a real PostgreSQL (the newsletter against the real Campaigns app), 26 interface tests |
+| 🧪 Tests | 2 library tests and 17 scenario tests against a real PostgreSQL (the newsletter against the real Campaigns app, the directory against the real People app), 26 interface tests |
 | 📄 Licence | AGPL-3.0-only |
 
 ## 📸 Screenshots
@@ -199,7 +199,7 @@ Roles are in [Who sees what](#-who-sees-what). The app has no reports or print f
 |---|---|---|
 | Docs and Drive | A space's pages are Docs documents in its Drive folder; the home page links to `/drive/{folder}` | Drive and Docs installed |
 | Campaigns | A newsletter of chosen announcements, sent with `campaigns.marketing_topic.send_issue` once per newsletter | Campaigns 0.8 or later and the package `intranet_campaigns` |
-| People (HR) | The directory and audiences by department, branch or designation, asked through `hr.company.people` as the reader | HR carrying that operation (not yet), and the package `intranet_people` |
+| People (HR) | The directory (asked as the reader) and audiences by department, branch or designation (asked as the system), through `hr.company.people` | HR 0.25.3 or later and the package `intranet_people` |
 | Ferrum notifications | In-app notices when an announcement is published | Nothing extra |
 | Ferrum's assistant and MCP | The records are available to AI agents under each person's rights | Nothing extra |
 
@@ -269,7 +269,7 @@ Notes: 🟡 for Ferrum means a part is there: pages are Docs documents in a fold
 
 ### 🔜 Next up
 
-- [ ] **People's operation.** The directory and department audiences work against a stand-in in the tests; they go live when HR carries `hr.company.people`.
+- [ ] **A package role for the directory.** Members cannot be granted People's `people` action from Intranet's package yet (a recorded platform need); a workspace role does it.
 - [ ] **A rich editor with images.** The body is Markdown today.
 - [ ] **A reader report.** Who has not acknowledged yet, in one view (today it is on each announcement).
 
@@ -295,7 +295,7 @@ First steps:
 
 Limits to know:
 - A members-only space's announcement follows the space's people: those who join gain it (and are told), those who leave lose it, at once.
-- **People's directory and department, branch and designation audiences need HR's operation `hr.company.people`, which HR has not landed yet.** Until it is on HR's main the connector package `intranet_people` is tested against a stand-in, and its use range for the operation is a placeholder (`^0`). The members who read the news must also be allowed to ask People for it: HR's package carries that grant.
+- **The directory and audiences by department, branch or designation come from People (HR 0.25.3, `hr.company.people`) through the package `intranet_people`.** A department audience is matched as the system, so an editor needs no right on People to name one, and the sign-in addresses stay in the server. The directory screen asks as the reader, and People decides who may: a person holding a workspace role that names People's `people` action on Company (a package role cannot hold it yet), an administrator, or someone who reads Company. For everyone else the People button is not shown. Give the role to the people who should see the directory.
 - A newsletter reaches only colleagues who are contacts in Campaigns and may be mailed under its topic: Campaigns makes no contact and no consent here, and counts the rest as skipped. Only announcements for everyone go in it.
 - Acknowledgements stay when a person is erased, as the proof that a notice was read.
 

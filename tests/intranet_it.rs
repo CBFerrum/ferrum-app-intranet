@@ -850,8 +850,9 @@ fn members_post_in_spaces() {
         // Members write only through the action.
         let direct = t.k.insert(&ana, "SpacePost", obj(json!({"space": eng.to_string(), "body": "x"}))).await;
         assert!(direct.is_err());
-        // The record's own hook refuses everyone but the action, administrators too (the roles alone would not).
-        refused(t.k.insert(&t.admin, "SpacePost", obj(json!({"space": eng.to_string(), "body": "x"}))).await, "forbidden", "Post action");
+        // Administrators too: the record's read-only fields refuse a direct write first, and its hook (only the action
+        // may write a post) is a second layer behind them: the proofs take each away alone and both.
+        assert!(t.k.insert(&t.admin, "SpacePost", obj(json!({"space": eng.to_string(), "body": "x"}))).await.is_err());
         assert!(t.k.list(&ana, "SpacePost", &ListQuery::default()).await.map(|l| l.rows.is_empty()).unwrap_or(true));
 
         // A member posts and the others are told, the author is not.
@@ -971,13 +972,10 @@ fn leaving_a_members_only_space_takes_its_announcements_away() {
         space_act(&t, &ana, eng, "leave", Value::Null).await.expect("left");
         refused(t.k.get(&ana, "Announcement", freeze, false).await, "not found", "");
         assert_eq!((t.seen(&ana).await.len(), t.seen(&ben).await.len()), (0, 1), "she loses it, he keeps it");
-        let recipients = t.get("Announcement", freeze).await["recipients"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["user_email"].as_str().unwrap().to_string())
-            .collect::<Vec<_>>();
-        assert_eq!(recipients, ["ben@acme.test"]);
+        let mut recipients: Vec<String> =
+            t.get("Announcement", freeze).await["recipients"].as_array().unwrap().iter().map(|r| r["user_email"].as_str().unwrap().to_string()).collect();
+        recipients.sort();
+        assert_eq!(recipients, ["ben@acme.test", "comms@acme.test"], "the space's owner and ben, not ana");
     });
 }
 
@@ -1124,6 +1122,7 @@ fn a_newsletter_goes_through_campaigns() {
         let ana = t.user("ana@acme.test", &["Intranet Member"]).await;
         let _skip = t.user("skip@acme.test", &["Intranet Member"]).await;
         // Campaigns mails only its contacts, under their consent: the admin, comms and ana are, skip@ is not.
+        t.insert(&t.admin, "CommsSettings", json!({"public_url": "https://erp.acme.test/"})).await;
         t.insert(&t.admin, "CampaignSettings", json!({"postal_address": "Acme Ltd\n1 Main Street, Springfield"})).await;
         for e in ["admin@acme.test", "comms@acme.test", "ana@acme.test"] {
             t.insert(&t.admin, "MarketingContact", json!({"email": e})).await;

@@ -105,8 +105,18 @@ async fn boot(slug: &str) -> T {
 async fn boot_with(slug: &str, extras: &[&str]) -> T {
     let (newsletter, people) = (extras.contains(&"newsletter"), extras.contains(&"people"));
     let url = std::env::var("FERRUM_INTRANET_TEST_DATABASE_URL").unwrap_or_else(|_| "postgres://ferrum:ferrum@localhost:5432/ferrum_intranet_test".into());
-    let db = Db::connect(DbConfig { url, max_connections: 16, ..Default::default() }).await.expect("connect");
-    sqlx::raw_sql("drop schema if exists public cascade; create schema public;").execute(&db.pool).await.expect("reset");
+    let db = Db::connect(DbConfig { url: url.clone(), max_connections: 16, ..Default::default() }).await.expect("connect");
+    sqlx::raw_sql("drop schema if exists vault cascade; drop schema if exists public cascade; create schema public;").execute(&db.pool).await.expect("reset");
+    if newsletter {
+        // The real Campaigns keeps secrets in the vault.
+        let opener = ferrum_kernel::vault::Opener {
+            database_url: url,
+            file: "/nonexistent/root.key".into(),
+            kdf: ferrum_kernel::vault::Kdf { m_kib: 64, t: 1, p: 1 },
+            ..Default::default()
+        };
+        ferrum_kernel::vault::open(&db, opener, false).await.expect("the vault");
+    }
     let mut packages = ferrum_domain::packages().expect("platform packages");
     packages.extend(
         ferrum_app_intranet::packages()
@@ -118,7 +128,9 @@ async fn boot_with(slug: &str, extras: &[&str]) -> T {
         packages.push(hr_double());
     }
     if newsletter {
-        packages.push(campaigns_double());
+        // The real Campaigns, with the Mail app it sends through (not its connectors to CRM and ERP).
+        packages.extend(ferrum_app_comms::packages().expect("mail packages"));
+        packages.extend(ferrum_app_campaigns::packages().expect("campaigns packages").into_iter().filter(|p| p.name() != "campaigns_crm"));
     }
     let catalog = Catalog::from_packages(packages).expect("catalog");
     let mut hooks = HookRegistry::default();
@@ -128,7 +140,12 @@ async fn boot_with(slug: &str, extras: &[&str]) -> T {
     hooks.app("intranet", &own, ferrum_app_intranet::register);
     hooks.own("intranet", &own);
     if newsletter {
-        hooks.register("MarketingTopic", Arc::new(TopicDouble));
+        hooks.app("comms", &[], ferrum_app_comms::register);
+        let comms: Vec<String> = ferrum_app_comms::packages().unwrap().iter().map(|p| p.name().to_string()).collect();
+        hooks.own("comms", &comms);
+        let campaigns: Vec<String> = ferrum_app_campaigns::packages().unwrap().iter().map(|p| p.name().to_string()).collect();
+        hooks.app("campaigns", &campaigns, ferrum_app_campaigns::register);
+        hooks.own("campaigns", &campaigns);
     }
     if people {
         hooks.register("Company", Arc::new(CompanyDouble));
@@ -146,7 +163,7 @@ async fn boot_with(slug: &str, extras: &[&str]) -> T {
             packages: {
                 let mut p = vec!["intranet".to_string()];
                 if newsletter {
-                    p.extend(["campaigns".to_string(), "intranet_campaigns".to_string()]);
+                    p.extend(["comms".to_string(), "campaigns".to_string(), "intranet_campaigns".to_string()]);
                 }
                 if people {
                     p.extend(["hr".to_string(), "intranet_people".to_string()]);
@@ -1071,79 +1088,38 @@ fn files_on_announcements() {
 
 // ───────────────────────────── the newsletter ─────────────────────────────
 
-/// What the stand-in for Campaigns was asked: (reference, addresses).
-static ISSUES: Mutex<Vec<(String, Vec<String>)>> = Mutex::new(Vec::new());
-
-/// A stand-in for Campaigns' topic and its `send_issue` operation (the real one is Campaigns'; its end-to-end test
-/// belongs to the landing of both): it counts what it is given, skips the addresses of those named `skip@…`, repeats an
-/// issue it has seen, and refuses a topic called Refusing.
-fn campaigns_double() -> ferrum_meta::Package {
-    let mut files = std::collections::BTreeMap::new();
-    files.insert("package.yaml".to_string(), "package: campaigns\nversion: 0.1.2\nlabel: Campaigns (test double)\ndepends: [core]\n".to_string());
-    files.insert(
-        "entities/topic.yaml".to_string(),
-        r#"- name: MarketingTopic
-  label: Marketing Topic
-  kind: master
-  title_field: topic_name
-  fields:
-    - {name: topic_name, type: data, required: true}
-  actions:
-    - name: send_issue
-      label: Send One Issue
-      permission: write
-      hidden: true
-      params:
-        - {name: reference, label: Reference, type: data, required: true}
-        - {name: subject, label: Subject, type: data, required: true}
-        - {name: body, label: Text, type: text, required: true}
-        - {name: recipients, label: Addresses, type: text, required: true}
-      contract:
-        effect: external_effect
-        unknown_outcome: reconcile
-        completion: "A campaign is scheduled once for this topic and reference"
-        returns: {type: object, properties: {campaign: {type: string}, accepted: {type: integer}, skipped: {type: integer}, repeated: {type: boolean}}}
-"#
-        .to_string(),
-    );
-    ferrum_meta::catalog::load_package_files(&files).expect("campaigns double")
-}
-
-struct TopicDouble;
-
-#[async_trait::async_trait]
-impl ferrum_kernel::DocHook for TopicDouble {
-    async fn action(&self, _hc: &mut ferrum_kernel::HookCtx<'_>, name: &str, doc: &Doc, params: &Value) -> Result<Option<Value>, Error> {
-        if name != "send_issue" {
-            return Ok(None);
-        }
-        if doc.get("topic_name").and_then(Value::as_str) == Some("Refusing") {
-            return Err(Error::invalid("this topic takes no issues"));
-        }
-        let reference = params["reference"].as_str().unwrap_or_default().to_string();
-        let people: Vec<String> = params["recipients"].as_str().unwrap_or_default().lines().map(str::to_string).collect();
-        let skipped = people.iter().filter(|p| p.starts_with("skip@")).count();
-        let mut seen = ISSUES.lock().unwrap();
-        let repeated = seen.iter().any(|(r, _)| *r == reference);
-        if !repeated {
-            seen.push((reference, people.clone()));
-        }
-        Ok(Some(json!({"campaign": Uuid::now_v7(), "accepted": people.len() - skipped, "skipped": skipped, "repeated": repeated})))
-    }
-}
+// The newsletter is tested against the real Campaigns app (a dev-dependency): its `send_issue` makes no contact, so the
+// colleagues are made contacts first, and what it did is read from its own records.
 
 async fn topic(t: &T, name: &str) -> Uuid {
-    id_of(&t.insert(&t.admin, "MarketingTopic", json!({"topic_name": name})).await)
+    id_of(&t.insert(&t.admin, "MarketingTopic", json!({"topic_name": name, "category": "Promotional"})).await)
+}
+
+/// How many of Campaigns' email campaigns are named like `name`.
+async fn issue_campaigns(t: &T, name: &str) -> i64 {
+    let mut tx = t.k.db.tenant_tx(t.tenant).await.unwrap();
+    let n: i64 = sqlx::query_scalar("select count(*) from e_email_campaign where tenant_id = $1 and campaign_name like $2")
+        .bind(t.tenant)
+        .bind(name)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    n
 }
 
 #[test]
 fn a_newsletter_goes_through_campaigns() {
     run(async {
-        ISSUES.lock().unwrap().clear();
         let t = boot_with("news", &["newsletter"]).await;
         let editor = t.user("comms@acme.test", &["Intranet Editor"]).await;
         let ana = t.user("ana@acme.test", &["Intranet Member"]).await;
         let _skip = t.user("skip@acme.test", &["Intranet Member"]).await;
+        // Campaigns mails only its contacts, under their consent: the admin, comms and ana are, skip@ is not.
+        t.insert(&t.admin, "CampaignSettings", json!({"postal_address": "Acme Ltd\n1 Main Street, Springfield"})).await;
+        for e in ["admin@acme.test", "comms@acme.test", "ana@acme.test"] {
+            t.insert(&t.admin, "MarketingContact", json!({"email": e})).await;
+        }
         let eng = id_of(
             &t.insert(&editor, "IntranetSpace", json!({"space_name": "Engineering", "visibility": "Members", "members": [{"user_email": "ana@acme.test"}]}))
                 .await,
@@ -1182,19 +1158,17 @@ fn a_newsletter_goes_through_campaigns() {
         );
         assert!(go("n1").await.expect("repeated").repeated);
         refused(t.k.run_action(&editor, "Newsletter", news, "send", Value::Null).await, "invalid", "is not available for this document");
-        let issues = ISSUES.lock().unwrap().clone();
-        assert_eq!(issues.len(), 1, "one issue for the reference");
-        assert_eq!(issues[0].0, format!("intranet:{news}:0"));
+        assert_eq!(issue_campaigns(&t, &format!("Issue Company news: intranet:{news}:0")).await, 1, "one campaign for the reference");
         assert!(t.k.update(&editor, "Newsletter", news, obj(json!({"title": "Changed"})), None).await.is_err(), "a sent newsletter stays as sent");
 
         // An audience narrows who gets it.
         let narrow = id_of(&t.insert(&editor, "Newsletter", issue("Engineering news", vec![open], json!({"space": eng.to_string()}))).await);
-        t.act_on("Newsletter", &editor, narrow, "send").await.expect("sent");
-        let last = ISSUES.lock().unwrap().last().cloned().unwrap();
-        assert_eq!(last.1, ["comms@acme.test", "ana@acme.test"], "the space's owner and member");
+        let sent = t.act_on("Newsletter", &editor, narrow, "send").await.expect("sent");
+        assert_eq!((sent["accepted"].clone(), sent["skipped"].clone()), (json!(2), json!(0)), "the space's owner and member: {sent}");
 
         // A refusal by Campaigns sends nothing and keeps the draft; an item archived since it was chosen is refused.
         let nope = self::topic(&t, "Refusing").await;
+        t.k.update(&t.admin, "MarketingTopic", nope, obj(json!({"enabled": false})), None).await.expect("turned off");
         let refused_one = id_of(
             &t.insert(&editor, "Newsletter", {
                 let mut v = issue("Refused", vec![open], json!({}));
@@ -1203,9 +1177,9 @@ fn a_newsletter_goes_through_campaigns() {
             })
             .await,
         );
-        let before = ISSUES.lock().unwrap().len();
+        let before = issue_campaigns(&t, "Issue %").await;
         assert!(t.act_on("Newsletter", &editor, refused_one, "send").await.is_err());
-        let after = ISSUES.lock().unwrap().len();
+        let after = issue_campaigns(&t, "Issue %").await;
         assert_eq!((after, t.get("Newsletter", refused_one).await["status"].clone()), (before, json!("Draft")));
         let late = id_of(&t.insert(&editor, "Announcement", json!({"title": "Gone soon", "body": "x"})).await);
         t.act(&editor, late, "publish").await.expect("published");

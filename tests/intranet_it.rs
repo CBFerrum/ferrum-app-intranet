@@ -825,6 +825,8 @@ fn members_post_in_spaces() {
         // Members write only through the action.
         let direct = t.k.insert(&ana, "SpacePost", obj(json!({"space": eng.to_string(), "body": "x"}))).await;
         assert!(direct.is_err());
+        // The record's own hook refuses everyone but the action, administrators too (the roles alone would not).
+        refused(t.k.insert(&t.admin, "SpacePost", obj(json!({"space": eng.to_string(), "body": "x"}))).await, "forbidden", "Post action");
         assert!(t.k.list(&ana, "SpacePost", &ListQuery::default()).await.map(|l| l.rows.is_empty()).unwrap_or(true));
 
         // A member posts and the others are told, the author is not.
@@ -916,6 +918,41 @@ fn members_post_in_spaces() {
         .await
         .unwrap();
         assert_eq!(left, 0);
+    });
+}
+
+/// Leaving a members-only space takes its announcements away at once, in the leave's own transaction (the member
+/// table is written without the save hook, so the leave refreshes the announcements itself).
+#[test]
+fn leaving_a_members_only_space_takes_its_announcements_away() {
+    run(async {
+        let t = boot("leave").await;
+        let editor = t.user("comms@acme.test", &["Intranet Editor"]).await;
+        let ana = t.user("ana@acme.test", &["Intranet Member"]).await;
+        let ben = t.user("ben@acme.test", &["Intranet Member"]).await;
+        let eng = id_of(
+            &t.insert(
+                &editor,
+                "IntranetSpace",
+                json!({"space_name": "Engineering", "visibility": "Members", "members": [{"user_email": "ana@acme.test"}, {"user_email": "ben@acme.test"}]}),
+            )
+            .await,
+        );
+        let freeze = id_of(&t.insert(&editor, "Announcement", json!({"title": "Release freeze", "body": "x", "space": eng.to_string()})).await);
+        t.act(&editor, freeze, "publish").await.expect("published");
+        assert_eq!((t.seen(&ana).await.len(), t.seen(&ben).await.len()), (1, 1));
+        assert!(t.k.get(&ana, "Announcement", freeze, false).await.is_ok());
+
+        space_act(&t, &ana, eng, "leave", Value::Null).await.expect("left");
+        refused(t.k.get(&ana, "Announcement", freeze, false).await, "not found", "");
+        assert_eq!((t.seen(&ana).await.len(), t.seen(&ben).await.len()), (0, 1), "she loses it, he keeps it");
+        let recipients = t.get("Announcement", freeze).await["recipients"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["user_email"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(recipients, ["ben@acme.test"]);
     });
 }
 
@@ -1024,6 +1061,7 @@ fn files_on_announcements() {
 
         // Frozen once published; the pin still changes.
         // Refused, or ignored as a field that cannot change: either way the files are as they were.
+        // (The platform's own read-only rule on the table answers first; the hook's check is a second layer behind it.)
         let _ = t.k.update(&editor, "Announcement", id, obj(json!({"files": [{"file": rota}]})), None).await;
         let kept: Vec<String> = t.get("Announcement", id).await["files"].as_array().unwrap().iter().map(|f| f["file"].as_str().unwrap().to_string()).collect();
         assert_eq!(kept, [pic.clone(), rota.clone()]);

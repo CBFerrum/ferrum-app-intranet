@@ -1,0 +1,39 @@
+- name: NewsletterItem
+  label: Item
+  kind: child
+  fields:
+    - {name: announcement, type: link, to: Announcement, required: true, in_list: true}
+    - {name: title, type: data, fetch_from: announcement.title, read_only: true, in_list: true}
+
+- name: Newsletter
+  label: Newsletter
+  kind: master
+  agent: {money: false, decides: false, sends: false}
+  module: intranet
+  title_field: title
+  description: "Chosen announcements sent to colleagues by email, once, through a Campaigns topic."
+  fields:
+    - {name: title, type: data, required: true, max_length: 200, in_list: true, description: "The mail's subject"}
+    - {name: intro, type: markdown, max_length: 5000, description: "Shown before the items"}
+    - {name: items, type: table, of: NewsletterItem, required: true}
+    - {name: topic, type: link, to: MarketingTopic, required: true, description: "The Campaigns topic it is sent under: people who unsubscribed from it are left out"}
+    - {name: space, type: link, to: IntranetSpace, description: "Empty: everyone, or the audience rules"}
+    - {name: audience_rules, type: table, of: AudienceRule}
+    - {name: status, type: select, options: [Draft, Sent], default: Draft, read_only: true, in_list: true, in_filter: true}
+    - {name: sent_at, type: datetime, read_only: true, no_copy: true, in_list: true}
+    - {name: sent_by, type: email, read_only: true, no_copy: true}
+    - {name: accepted, type: int, read_only: true, no_copy: true, description: "Addresses Campaigns took"}
+    - {name: skipped, type: int, read_only: true, no_copy: true, description: "Addresses Campaigns left out (unsubscribed or suppressed)"}
+  actions:
+    - name: send
+      label: Send
+      permission: write
+      condition: "doc.status == 'Draft'"
+      confirm: "Send this newsletter? It is sent once and cannot be changed afterwards."
+      contract:
+        effect: external_effect
+        unknown_outcome: reconcile
+        agent: {money: false, destructive: false, decides: true}
+        returns: {type: object, properties: {status: {type: string}, accepted: {type: integer}, skipped: {type: integer}}}
+        completion: "The newsletter is Sent: Campaigns has taken the mail for the addresses counted in accepted and queued it; delivery is Campaigns' and is not confirmed here"
+  list: {columns: [title, status, sent_at, accepted], sort: created_at desc}

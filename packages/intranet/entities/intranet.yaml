@@ -16,10 +16,12 @@
   label: Space
   label_plural: Spaces
   kind: master
+  agent: {money: false, decides: [owner, visibility, members], sends: false}
   module: intranet
   title_field: space_name
   description: "A team's or a topic's place: who is in it, its pages (a Drive folder, written in Docs) and its links. A members-only space, and what is announced in it, is seen by its owner and members."
   owner_fields: [owner, members.user_email]
+  search_fields: [description]
   fields:
     - {name: space_name, type: data, required: true, unique: true, in_list: true, label: Name, max_length: 140}
     - {name: description, type: text, max_length: 2000}
@@ -28,8 +30,71 @@
     - {name: pages_folder, type: data, max_length: 36, label: Pages Folder, description: "A Drive folder's id: the space's pages, written in Docs"}
     - {name: members, type: table, of: SpaceMember}
     - {name: links, type: table, of: SpaceLink}
+    - {name: members_post, type: check, default: true, label: Members May Post, description: "Unticked: only its owner and editors write in it"}
     - {name: active, type: check, default: true, in_list: true, in_filter: true}
   list: {columns: [space_name, visibility, owner, active], sort: space_name asc}
+  actions:
+    - name: join
+      label: Join
+      permission: read
+      condition: "doc.visibility == 'Everyone' && doc.active"
+      contract:
+        effect: transactional_action
+        agent: {money: false, destructive: false, decides: false}
+        returns: {type: object, properties: {member: {type: boolean}}}
+        completion: "The caller is a member of the space once; joining again changes nothing"
+        compensate_with: leave
+    - name: leave
+      label: Leave
+      permission: read
+      contract:
+        effect: transactional_action
+        agent: {money: false, destructive: false, decides: false}
+        returns: {type: object, properties: {member: {type: boolean}}}
+        completion: "The caller is no longer in the space's members, and no longer reads what was announced to its people; its owner cannot leave"
+    - name: post
+      label: Post
+      permission: read
+      hidden: true
+      condition: "doc.active"
+      params:
+        - {name: body, type: text, label: Post, required: true, description: "Markdown; up to 10000 characters"}
+      contract:
+        effect: transactional_action
+        agent: {money: false, destructive: false, decides: false}
+        returns: {type: object, properties: {post: {type: string, format: uuid}, told: {type: integer}}}
+        completion: "The post is in the space and each other person of the space (up to 2000; a larger space is a broadcast: use an announcement) has a notification of kind intranet.post, as they chose to receive it"
+    - name: remove_post
+      label: Remove a Post
+      permission: read
+      hidden: true
+      params:
+        - {name: post, type: data, label: Post, required: true, description: "The id of a post of this space"}
+        - {name: reason, type: text, label: Reason, required: true}
+      contract:
+        effect: transactional_action
+        agent: {money: false, destructive: true, decides: true}
+        returns: {type: object, properties: {removed: {type: boolean}}}
+        completion: "The post is marked removed with who removed it and why; readers no longer see its text"
+
+- name: SpacePost
+  label: Post
+  kind: master
+  agent: {money: false, decides: false, sends: false}
+  module: intranet
+  title_field: author_name
+  owner_fields: [author]
+  description: "Something a member wrote in a space. Written with the space's Post action and read on the space's page; a removed post stays, with who removed it and why."
+  fields:
+    - {name: space, type: link, to: IntranetSpace, required: true, read_only: true, in_list: true, in_filter: true, on_delete: cascade}
+    - {name: body, type: markdown, required: true, max_length: 10000, read_only: true}
+    - {name: author, type: email, read_only: true, in_list: true, in_filter: true}
+    - {name: author_name, type: data, read_only: true, in_list: true}
+    - {name: posted_at, type: datetime, read_only: true, in_list: true}
+    - {name: removed, type: check, read_only: true, in_list: true, in_filter: true}
+    - {name: removed_by, type: email, read_only: true}
+    - {name: removed_reason, type: text, read_only: true, max_length: 1000}
+  list: {columns: [author_name, space, posted_at, removed], sort: posted_at desc}
 
 - name: AnnouncementRecipient
   label: Recipient
@@ -44,29 +109,137 @@
     - {name: user_email, type: email, required: true, in_list: true, label: Email}
     - {name: acknowledged_at, type: datetime, required: true, in_list: true}
 
+- name: AudienceRule
+  label: Audience Rule
+  kind: child
+  fields:
+    - {name: kind, type: select, options: [Role, Group, Department, Branch, Designation], required: true, in_list: true}
+    - {name: value, type: data, required: true, max_length: 200, in_list: true, description: "The role's, group's, department's, place's or designation's name; the last three need the Intranet and People connector"}
+
+- name: AnnouncementReaction
+  label: Reaction
+  kind: child
+  fields:
+    - {name: user_email, type: email, required: true, in_list: true, label: Email}
+    - {name: symbol, type: data, required: true, max_length: 16, in_list: true}
+    - {name: reacted_at, type: datetime, required: true}
+
+- name: AnnouncementFile
+  label: File
+  kind: child
+  fields:
+    - {name: file, type: attach, required: true, in_list: true}
+    - {name: caption, type: data, max_length: 200, in_list: true, description: "Shown under it; for a picture it is also what a screen reader says"}
+    - {name: file_name, type: data, read_only: true, max_length: 300}
+    - {name: content_type, type: data, read_only: true, max_length: 100}
+
+- name: AnnouncementTranslation
+  label: Translation
+  kind: child
+  fields:
+    - {name: language, type: data, required: true, max_length: 12, in_list: true, description: "A language tag, such as hi, ar or pt-BR"}
+    - {name: title, type: data, required: true, max_length: 200, in_list: true}
+    - {name: body, type: markdown, required: true, max_length: 50000}
+
 - name: Announcement
   label: Announcement
   label_plural: Announcements
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: intranet
   title_field: title
-  description: "News for everyone, or for a space's members. Published, it stays as it was posted, and those it asks acknowledge it once; archived after the day it expires."
+  description: "News for everyone, for a space's members, or for the people who hold given roles and groups, kept current as people join and leave. Scheduled, it is published at its time. Published, it stays as it was posted, and those it asks acknowledge it once; archived after the day it expires."
   owner_fields: [recipients.user_email]
+  search_fields: [body]
   fields:
-    - {name: title, type: data, required: true, in_list: true, max_length: 200, read_only_if: "doc.status == 'Published' || doc.status == 'Archived'", read_only_message: "A published announcement stays as it was posted; archive it and post another"}
-    - {name: body, type: markdown, required: true, max_length: 50000, read_only_if: "doc.status == 'Published' || doc.status == 'Archived'", read_only_message: "A published announcement stays as it was posted; archive it and post another"}
-    - {name: space, type: link, to: IntranetSpace, in_list: true, in_filter: true, description: "Empty: for everyone", read_only_if: "doc.status == 'Published' || doc.status == 'Archived'", read_only_message: "A published announcement stays as it was posted; archive it and post another"}
-    - {name: audience, type: select, options: [Everyone, Space members], default: Everyone, read_only: true, in_list: true, in_filter: true, description: "Set from its space when it is published"}
-    - {name: status, type: select, options: [Draft, Published, Archived], default: Draft, read_only: true, in_list: true, in_filter: true}
+    - {name: title, type: data, required: true, in_list: true, max_length: 200, read_only_if: "doc.status != 'Draft'", read_only_message: "A scheduled or published announcement stays as it is; unschedule it, or archive it and post another"}
+    - {name: body, type: markdown, required: true, max_length: 50000, read_only_if: "doc.status != 'Draft'", read_only_message: "A scheduled or published announcement stays as it is; unschedule it, or archive it and post another"}
+    - {name: space, type: link, to: IntranetSpace, in_list: true, in_filter: true, description: "Empty: for everyone", read_only_if: "doc.status != 'Draft'", read_only_message: "A scheduled or published announcement stays as it is; unschedule it, or archive it and post another"}
+    - {name: audience, type: select, options: [Everyone, Space members, Matching people], default: Everyone, read_only: true, in_list: true, in_filter: true, description: "Set when it is published: from its space, or from its audience rules"}
+    - {name: audience_rules, type: table, of: AudienceRule, read_only_if: "doc.status != 'Draft'", read_only_message: "A scheduled or published announcement stays as it is; unschedule it, or archive it and post another", description: "Without a space: only people who meet every rule read it. None: everyone"}
+    - {name: audience_checked_at, type: datetime, read_only: true, hidden: true, no_copy: true}
+    - {name: status, type: select, options: [Draft, Scheduled, Published, Archived], default: Draft, read_only: true, in_list: true, in_filter: true}
+    - {name: publish_at, type: datetime, label: Publish At, in_list: true, read_only_if: "doc.status != 'Draft'", read_only_message: "Unschedule it to change its time", description: "When Schedule publishes it; empty: published when you press Publish"}
+    - {name: scheduled_by, type: email, read_only: true, no_copy: true}
+    - {name: schedule_note, type: data, max_length: 300, read_only: true, no_copy: true, description: "Why it was not published at its time, when it was not"}
+    - {name: language, type: data, max_length: 12, label: Written In, read_only_if: "doc.status != 'Draft'", description: "The language of the title and text; empty: the workspace's"}
+    - {name: translations, type: table, of: AnnouncementTranslation, read_only_if: "doc.status != 'Draft'", read_only_message: "A scheduled or published announcement stays as it is; unschedule it, or archive it and post another"}
+    - {name: files, type: table, of: AnnouncementFile, read_only_if: "doc.status != 'Draft'", read_only_message: "A scheduled or published announcement stays as it is; unschedule it, or archive it and post another", description: "Pictures are shown, videos played, other files offered to download"}
     - {name: pinned, type: check, in_list: true, description: "Shown first while it is published"}
-    - {name: needs_acknowledgement, type: check, label: Ask to Acknowledge, read_only_if: "doc.status == 'Published' || doc.status == 'Archived'", read_only_message: "A published announcement stays as it was posted; archive it and post another"}
+    - {name: needs_acknowledgement, type: check, label: Ask to Acknowledge, read_only_if: "doc.status != 'Draft'", read_only_message: "A scheduled or published announcement stays as it is; unschedule it, or archive it and post another"}
     - {name: expires_on, type: date, in_list: true, description: "Archived after this day"}
     - {name: published_by, type: email, read_only: true, no_copy: true}
     - {name: published_at, type: datetime, read_only: true, no_copy: true, in_list: true}
-    - {name: recipients, type: table, of: AnnouncementRecipient, read_only: true, no_copy: true, description: "Who a members-only space's announcement was published to"}
+    - {name: recipients, type: table, of: AnnouncementRecipient, read_only: true, no_copy: true, description: "Who may read it when it is not for everyone: kept current as people join or leave its space, role or group"}
     - {name: acknowledgements, type: table, of: AnnouncementAck, read_only: true, no_copy: true}
+    - {name: reactions, type: table, of: AnnouncementReaction, read_only: true, no_copy: true}
   list: {columns: [title, space, audience, status, pinned, published_at], sort: published_at desc}
   actions:
-    - {name: publish, label: Publish, permission: write, condition: "doc.status == 'Draft'", confirm: "Publish this announcement? Once published it stays as it is."}
-    - {name: archive, label: Archive, permission: write, condition: "doc.status == 'Published'", confirm: "Archive this announcement? It leaves the news, and is not published again."}
-    - {name: acknowledge, label: Acknowledge, permission: read, condition: "doc.status == 'Published' && doc.needs_acknowledgement"}
+    - name: publish
+      label: Publish
+      permission: write
+      condition: "doc.status == 'Draft'"
+      confirm: "Publish this announcement? Once published it stays as it is."
+      contract:
+        effect: transactional_action
+        agent: {money: false, destructive: false, decides: true}
+        returns: {type: object, properties: {status: {type: string}, audience: {type: string}, recipients: {type: integer}, told: {type: integer}}}
+        completion: "The announcement is Published to its audience and every active person of that audience who may read it has a notification of kind intranet.announcement, kept as they chose to receive it; emails and pushes leave after the commit and their delivery is not confirmed"
+    - name: schedule
+      label: Schedule
+      permission: write
+      condition: "doc.status == 'Draft' && doc.publish_at != null"
+      contract:
+        effect: transactional_action
+        agent: {money: false, destructive: false, decides: true}
+        returns: {type: object, properties: {status: {type: string}, publish_at: {type: string}}}
+        completion: "The announcement is Scheduled: it is published at its time by the upkeep, once, as Publish would; until then only editors see it"
+        compensate_with: unschedule
+    - name: unschedule
+      label: Unschedule
+      permission: write
+      condition: "doc.status == 'Scheduled'"
+      contract:
+        effect: transactional_action
+        agent: {money: false, destructive: false, decides: false}
+        returns: {type: object, properties: {status: {type: string}}}
+        completion: "The announcement is a Draft again and will not be published by itself"
+    - name: audience_check
+      label: Count the Audience
+      permission: write
+      read_only: true
+      contract:
+        effect: query
+        returns: {type: object, properties: {audience: {type: string}, people: {type: integer}}}
+        completion: "Says how many active people the announcement would go to if it were published now; nothing changes"
+    - name: react
+      label: React
+      permission: read
+      hidden: true
+      condition: "doc.status == 'Published'"
+      params:
+        - {name: symbol, type: select, label: Reaction, options: ["👍", "❤️", "🎉", "👏", "💡", "🙏"], description: "Empty: take my reaction back"}
+      contract:
+        effect: transactional_action
+        agent: {money: false, destructive: false, decides: false}
+        returns: {type: object, properties: {symbol: {type: string}, counts: {type: object}}}
+        completion: "The caller has at most one reaction on the announcement: the symbol given, or none when it was empty or the same as before"
+    - name: archive
+      label: Archive
+      permission: write
+      condition: "doc.status == 'Published'"
+      confirm: "Archive this announcement? It leaves the news, and is not published again."
+      contract:
+        effect: transactional_action
+        agent: {money: false, destructive: true, decides: false}
+        returns: {type: object, properties: {status: {type: string}}}
+        completion: "The announcement is Archived and no longer in anyone's news"
+    - name: acknowledge
+      label: Acknowledge
+      permission: read
+      condition: "doc.status == 'Published' && doc.needs_acknowledgement"
+      contract:
+        effect: transactional_action
+        agent: {money: false, destructive: false, decides: true}
+        returns: {type: object, properties: {acknowledged_at: {type: string}, already: {type: boolean}}}
+        completion: "The caller's acknowledgement is on the announcement once, with when; already is true when it was there before"

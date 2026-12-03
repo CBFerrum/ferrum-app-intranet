@@ -1,6 +1,6 @@
 id: intranet
 name: Intranet
-version: 0.2.0
+version: 0.3.0
 publisher: cbferrum
 summary: "Spaces for teams with their pages and links, and announcements to everyone or a space's members, acknowledged where asked"
 description: README.md
@@ -28,6 +28,9 @@ contributes:
     - {id: intranet, package: intranet, path: "intranet/e/{entity}/{id}", list: "intranet/e/{entity}"}
   shell.create:
     - {id: announcement, label: Announcement, path: intranet/e/Announcement/new, entity: Announcement}
+  shell.notification:
+    - {id: announcement, label: Announcements meant for you, default: [inapp, digest]}
+    - {id: post, label: Posts in your spaces, default: [inapp]}
   # What the assistant should know in Intranet's pages, and what it suggests asking there.
   shell.assistant:
     - id: intranet

@@ -1,0 +1,9 @@
+package: intranet_people
+version: 0.1.0
+label: Intranet and People
+description: The people directory in Intranet, and announcements for a department, a place or a designation, from People's employees.
+depends: [intranet, hr]
+# HR's operation it calls through the platform's gate (src/people.rs), at the version it was built for.
+uses:
+  - {capability: hr.company.people, version: "^0.13.2"}
+

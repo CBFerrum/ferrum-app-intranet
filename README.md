@@ -7,7 +7,7 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-0.2.0-7c3aed?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.0-7c3aed?style=flat-square)](CHANGELOG.md)
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue?style=flat-square)](LICENSE)
 [![Ferrum platform](https://img.shields.io/badge/runs%20on-Ferrum-2f5bea?style=flat-square)](https://github.com/CBFerrum/Ferrum)
 ![Rust](https://img.shields.io/badge/Rust-server-b7410e?style=flat-square&logo=rust)
@@ -37,16 +37,16 @@ Intranet gives a company a news page and a place for each team. Editors post ann
 
 | | |
 |---|---|
-| 📦 Version | `0.2.0` |
+| 📦 Version | `0.3.0` |
 | 🧱 Kind | Own interface at `/intranet/` |
-| 🗃️ What it adds | 2 entities (Announcement, Space) and 4 child tables (Member, Link, Recipient, Acknowledgement) in the `intranet` package |
+| 🗃️ What it adds | 4 entities (Announcement, Space, Post, and the Newsletter of the Campaigns connector) and 9 child tables (Member, Link, Recipient, Acknowledgement, Audience Rule, Reaction, File, Translation, Newsletter Item) in three packages: `intranet`, `intranet_campaigns`, `intranet_people` |
 | 👥 Roles | 2: Intranet Editor, Intranet Member |
 | 📊 Reports and print formats | none of its own |
-| ⏱️ Upkeep | archives expired announcements |
+| ⏱️ Upkeep | archives expired announcements, publishes scheduled ones at their time, keeps role and group audiences current |
 | 🔗 Depends on | Ferrum `>=0.4.0, <0.5` |
-| 🤝 Works with | Docs and Drive (a space's pages), Ferrum notifications |
+| 🤝 Works with | Docs and Drive (a space's pages), Ferrum notifications; Campaigns (newsletters) and People (the directory and department audiences) through their own connector packages |
 | 🌍 Languages | English, Arabic and Hindi (translated by a model, to be reviewed by native speakers) |
-| 🧪 Tests | 3 Rust tests (one against a real PostgreSQL), 4 interface tests |
+| 🧪 Tests | 2 library tests and 17 scenario tests against a real PostgreSQL (the newsletter against the real Campaigns app, the directory against the real People app), 26 interface tests |
 | 📄 Licence | AGPL-3.0-only |
 
 ## 📸 Screenshots
@@ -106,12 +106,18 @@ Intranet gives a company a news page and a place for each team. Editors post ann
 - **Announcement.** A title (up to 200 characters), a Markdown body (up to 50,000), an optional space, whether it is pinned, whether it asks to be acknowledged, and an expiry day.
 - **Draft, Published, Archived.** A draft can be edited freely. Publishing asks first ("Once published it stays as it is").
 - **Publish** (Intranet Editor). It goes to everyone, or to the members of a members-only space as they are at that moment, kept on it as its recipients. The audience is set from the space (Everyone or Space members) and cannot be edited by hand. A space that is not active cannot be posted to.
-- **Told in the app.** Everyone it goes to gets an in-app notification titled "Announcement: …". An announcement for everyone notifies every active person.
-- **Stays as posted.** After publishing, the title, body, space and acknowledgement request are read-only. Only whether it is pinned and its expiry day can change.
+- **Told in the app.** Those it goes to, and who may open it, are notified under the kind *Announcements meant for you*, in the bar and the daily digest unless they chose email or push or off for it, with the announcement's own title.
+- **Stays as posted.** After publishing or scheduling, the title, body, space, audience rules, language, translations, files and acknowledgement request are read-only. Only whether it is pinned and its expiry day can change.
 - **Archive.** Takes a published announcement off the news, after a confirmation. It is not published again.
 - **Acknowledge.** A reader who may read it acknowledges once. The time is kept; a second try answers with when the first was. Acknowledgements are only a person's, never a service's.
 - **Expiry.** Upkeep archives an announcement the day after it expires, in the workspace's time zone.
 - **Pinned.** Shown first while it is published.
+- **Scheduled.** A draft with a time is scheduled; the upkeep publishes it once at its time, as the person who scheduled it. Unscheduling sends it back to a draft.
+- **Audiences by role, group, department, branch or designation.** Without a space, rules name who it is for; only active members of the workspace match. The audience is kept current as people join and leave: they gain or lose it, and those who gain it are told once. A department, branch or designation comes from People and needs its connector (see the limits).
+- **Reactions and comments.** One reaction a person from the set offered, and the platform's comments.
+- **Pictures, files and video.** Up to twenty files, uploaded here; they are read by those who read the announcement and no others. Frozen once published.
+- **Translations.** One text per language, shown in the reader's language with the original a press away.
+- **Newsletter** (with Campaigns). Chosen announcements for everyone, sent as one email through Campaigns, which keeps who unsubscribed. See the limits.
 
 ### 🗂️ Spaces
 
@@ -120,7 +126,9 @@ Intranet gives a company a news page and a place for each team. Editors post ann
 - **Members.** An email and a role (Member or Editor), each address kept once, in lower case.
 - **Links.** A label and an address that is a web address (`https://`, `http://`) or a page of this workspace (`/docs/…`). Never a script, and never an address another site could be given through (`//`). The home page checks the same rule the server keeps.
 - **Pages.** A Drive folder's id: the space's pages are Ferrum Docs documents in that folder, and sharing the folder is Drive's job.
-- **Members-only spaces** are seen by their owner and members alone, and so is what is announced in them.
+- **Members-only spaces** are seen by their owner and members alone, and so is what is announced in them. A member who leaves loses what was announced to the space at once; a person who joins gains it.
+- **Posts and the feed.** A member of a space writes in it (unless its owner closed it to members), people join open spaces and leave them, and the feed lists the posts of the reader's spaces, newest first. A removed post stays with who removed it and why; its text is shown only to those who may remove.
+- **A space's page** shows its posts, links, people and its pages from Drive.
 
 ### 🔐 Who sees what
 
@@ -190,18 +198,20 @@ Roles are in [Who sees what](#-who-sees-what). The app has no reports or print f
 | With | How | Needs |
 |---|---|---|
 | Docs and Drive | A space's pages are Docs documents in its Drive folder; the home page links to `/drive/{folder}` | Drive and Docs installed |
+| Campaigns | A newsletter of chosen announcements, sent with `campaigns.marketing_topic.send_issue` once per newsletter | Campaigns 0.8 or later and the package `intranet_campaigns` |
+| People (HR) | The directory (asked as the reader) and audiences by department, branch or designation (asked as the system), through `hr.company.people` | HR 0.25.3 or later and the package `intranet_people` |
 | Ferrum notifications | In-app notices when an announcement is published | Nothing extra |
 | Ferrum's assistant and MCP | The records are available to AI agents under each person's rights | Nothing extra |
 
 ## 📊 How it compares
 
-The leaders are employee-communication platforms: Microsoft SharePoint with Viva Connections, Staffbase, Workvivo, Simpplr and Happeo. Intranet is deliberately small: news, acknowledgements and team spaces. It has no social feed, directory or analytics yet.
+The leaders are employee-communication platforms: Microsoft SharePoint with Viva Connections, Staffbase, Workvivo, Simpplr and Happeo. Intranet is deliberately small: news, acknowledgements and team spaces. It has no analytics yet, and its directory waits on People.
 
 | Capability | Ferrum Intranet | SharePoint + Viva | Staffbase | Workvivo | Simpplr | Happeo |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|
 | Company news with pinned posts | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | News to a team's members only | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Audience by dynamic group, role or location | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Audience by dynamic group, role or location | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Posts that stay as posted once published | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | Acknowledgement of must-read posts | ✅ | 🟡 | ✅ | 🟡 | ✅ | 🟡 |
 | Expiry and automatic archive | ✅ | 🟡 | ✅ | 🟡 | ✅ | 🟡 |
@@ -209,15 +219,15 @@ The leaders are employee-communication platforms: Microsoft SharePoint with Viva
 | Pages and wiki content | 🟡 | ✅ | ✅ | 🟡 | ✅ | ✅ |
 | Links per space | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Rich editor with images and video | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Comments and reactions | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Social feed and communities | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Employee directory | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Email newsletters and digests | ❌ | 🟡 | ✅ | 🟡 | ✅ | ✅ |
-| Scheduled publishing | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Comments and reactions | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Social feed and communities | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Employee directory | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Email newsletters and digests | ✅ | 🟡 | ✅ | 🟡 | ✅ | ✅ |
+| Scheduled publishing | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Content analytics | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Mobile app and push | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Search across content | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Translation of content | ❌ | 🟡 | ✅ | 🟡 | 🟡 | ✅ |
+| Translation of content | 🟡 | 🟡 | ✅ | 🟡 | 🟡 | ✅ |
 | Integrates with the suite you already have | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Same people and documents as the rest of the business | ✅ | 🟡 | ❌ | ❌ | ❌ | ❌ |
 | Open source | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
@@ -234,9 +244,9 @@ Notes: 🟡 for Ferrum means a part is there: pages are Docs documents in a fold
 
 ### 🚧 Where the leaders are still ahead
 
-- 💬 **Engagement.** Comments, reactions, communities and a social feed.
-- 🎨 **Authoring.** Rich editors, media, scheduled publishing and templates.
-- 📈 **Reach and measurement.** Newsletters, push, analytics and translation.
+- 💬 **Engagement.** Communities beyond spaces with posts, and a richer social feed.
+- 🎨 **Authoring.** Rich editors and templates.
+- 📈 **Reach and measurement.** Push, analytics and machine translation.
 - 🔗 **Ecosystem.** Many integrations and a mature mobile app.
 
 > [!NOTE]
@@ -246,6 +256,7 @@ Notes: 🟡 for Ferrum means a part is there: pages are Docs documents in a fold
 
 ### ✅ Recently shipped
 
+- [x] **0.3.0** People and Campaigns connectors (directory and department audiences; newsletters); own notification kind with the daily digest, personal data declared, contracts, search; scheduled publishing; audiences by role and group kept current; reactions and comments; posts, joining and a feed in spaces; a space's page with its Drive pages; files and translations on announcements.
 - [x] **0.2.0** Upkeep runs one workspace at a time, on whichever replica is free; needs Ferrum 0.4.0.
 - [x] **0.1.15** Rebuilt on Ferrum-Frontend 06bd1a2 (its start kept); a published announcement's fixed fields refuse a change with a message again.
 - [x] **0.1.14** Rebuilt on the tuned design system: better menu icons, a lighter first page, a visible scroll cue, cleaner print.
@@ -258,20 +269,17 @@ Notes: 🟡 for Ferrum means a part is there: pages are Docs documents in a fold
 
 ### 🔜 Next up
 
-- [ ] **Comments and reactions** on an announcement.
-- [ ] **Audiences by group, role or department,** beyond everyone and a space's members.
+- [ ] **A package role for the directory.** Members cannot be granted People's `people` action from Intranet's package yet (a recorded platform need); a workspace role does it.
 - [ ] **A rich editor with images.** The body is Markdown today.
 - [ ] **A reader report.** Who has not acknowledged yet, in one view (today it is on each announcement).
-- [ ] **Scheduled publishing.** Today an editor publishes by hand.
 
 ### 🔭 Later
 
-- [ ] Email digests and newsletters.
+- [ ] Email digests of a space's posts.
 - [ ] Reach analytics for news.
-- [ ] A people directory view.
 - [ ] Late joiners see earlier news of a space (today only those who were members at publishing time are recipients).
 - [ ] A page tree and templates for a space's pages.
-- [ ] Translation of announcements.
+- [ ] Machine translation of announcements.
 - [ ] Mobile push.
 - [ ] Communities and a social feed.
 
@@ -286,8 +294,10 @@ First steps:
 3. Write an announcement, choose a space or leave it empty for everyone, tick *Ask to Acknowledge* if needed, and publish.
 
 Limits to know:
-- A members-only space's announcement goes to its members as they are when it is published; people who join later do not see earlier news.
-- There is no people directory here.
+- A members-only space's announcement follows the space's people: those who join gain it (and are told), those who leave lose it, at once.
+- **The directory and audiences by department, branch or designation come from People (HR 0.25.3, `hr.company.people`) through the package `intranet_people`.** A department audience is matched as the system, so an editor needs no right on People to name one, and the sign-in addresses stay in the server. The directory screen asks as the reader, and People decides who may: a person holding a workspace role that names People's `people` action on Company (a package role cannot hold it yet), an administrator, or someone who reads Company. For everyone else the People button is not shown. Give the role to the people who should see the directory.
+- A newsletter reaches only colleagues who are contacts in Campaigns and may be mailed under its topic: Campaigns makes no contact and no consent here, and counts the rest as skipped. Only announcements for everyone go in it.
+- Acknowledgements stay when a person is erased, as the proof that a notice was read.
 
 ## 🔧 Develop
 
@@ -326,3 +336,8 @@ Issues and pull requests are welcome at [github.com/CBFerrum/ferrum-app-intranet
 <sub>Part of <a href="https://github.com/CBFerrum/Ferrum">Ferrum</a>, the open business platform · Made with 🦀 Rust and 🐘 PostgreSQL</sub>
 
 </div>
+
+
+## 🧾 Your data
+
+The package declares where it keeps people's addresses (`personal_data`): a space's owner and members, who published, scheduled or was told of an announcement, who reacted, and a post's author and remover. An erasure takes them from all of these. Who acknowledged an announcement is kept, as the organization's proof that a notice was read.

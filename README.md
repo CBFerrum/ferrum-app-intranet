@@ -37,7 +37,7 @@ Intranet gives a company a news page and a place for each team. Editors post ann
 
 | | |
 |---|---|
-| 📦 Version | `0.3.0` |
+| 📦 Version | `0.3.1` |
 | 🧱 Kind | Own interface at `/intranet/` |
 | 🗃️ What it adds | 4 entities (Announcement, Space, Post, and the Newsletter of the Campaigns connector) and 9 child tables (Member, Link, Recipient, Acknowledgement, Audience Rule, Reaction, File, Translation, Newsletter Item) in three packages: `intranet`, `intranet_campaigns`, `intranet_people` |
 | 👥 Roles | 2: Intranet Editor, Intranet Member |
@@ -46,7 +46,7 @@ Intranet gives a company a news page and a place for each team. Editors post ann
 | 🔗 Depends on | Ferrum `>=0.4.0, <0.5` |
 | 🤝 Works with | Docs and Drive (a space's pages), Ferrum notifications, Studio (the overview dashboard); Campaigns (newsletters) and People (the directory and department audiences) through their own connector packages |
 | 🌍 Languages | English, Arabic and Hindi (translated by a model, to be reviewed by native speakers) |
-| 🧪 Tests | 2 library tests and 17 scenario tests against a real PostgreSQL (the newsletter against the real Campaigns app, the directory against the real People app), 26 interface tests |
+| 🧪 Tests | 2 library tests and 18 scenario tests against a real PostgreSQL (the newsletter against the real Campaigns app, the directory against the real People app), 26 interface tests |
 | 📄 Licence | AGPL-3.0-only |
 
 ## 📸 Screenshots
@@ -261,6 +261,7 @@ Notes: 🟡 for Ferrum means a part is there: pages are Docs documents in a fold
 
 ### ✅ Recently shipped
 
+- [x] **0.3.1** An overview dashboard with Studio.
 - [x] **0.3.0** People and Campaigns connectors (directory and department audiences; newsletters); own notification kind with the daily digest, personal data declared, contracts, search; scheduled publishing; audiences by role and group kept current; reactions and comments; posts, joining and a feed in spaces; a space's page with its Drive pages; files and translations on announcements.
 - [x] **0.2.0** Upkeep runs one workspace at a time, on whichever replica is free; needs Ferrum 0.4.0.
 - [x] **0.1.15** Rebuilt on Ferrum-Frontend 06bd1a2 (its start kept); a published announcement's fixed fields refuse a change with a message again.

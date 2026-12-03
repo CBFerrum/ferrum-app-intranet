@@ -712,6 +712,14 @@ fn audiences_by_role_and_group() {
 // ───────────────────────────── reactions and comments ─────────────────────────────
 
 /// How many notifications of `kind` `user` holds.
+/// A count taken in the workspace's own transaction: `q` has one parameter, the tenant (`$1`).
+async fn count_rows(t: &T, q: &'static str) -> i64 {
+    let mut tx = t.k.db.tenant_tx(t.tenant).await.unwrap();
+    let n: i64 = sqlx::query_scalar(q).bind(t.tenant).fetch_one(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    n
+}
+
 async fn count_kind(t: &T, user: Uuid, kind: &str) -> i64 {
     let mut tx = t.k.db.tenant_tx(t.tenant).await.unwrap();
     let n = sqlx::query_scalar("select count(*) from notification where tenant_id = $1 and user_id = $2 and kind = $3")
@@ -854,9 +862,18 @@ fn members_post_in_spaces() {
         // may write a post) is a second layer behind them: the proofs take each away alone and both.
         assert!(t.k.insert(&t.admin, "SpacePost", obj(json!({"space": eng.to_string(), "body": "x"}))).await.is_err());
         assert!(t.k.list(&ana, "SpacePost", &ListQuery::default()).await.map(|l| l.rows.is_empty()).unwrap_or(true));
+        // Judged by what is stored, not by what was answered: a layer that drops the write without an error shows here.
+        let stored = count_rows(&t, "select count(*) from e_space_post where tenant_id = $1").await;
+        assert_eq!(stored, 0, "no post exists that the Post action did not write");
 
         // A member posts and the others are told, the author is not.
         let said = space_act(&t, &ana, eng, "post", json!({"body": "Deploy at noon"})).await.expect("posted");
+        let first_post = uid(&said["post"]);
+        let stored = count_rows(&t, "select count(*) from e_space_post where tenant_id = $1").await;
+        assert_eq!(stored, 1, "the action wrote one post");
+        // Nobody changes a post directly, the administrator included: whatever is answered, it reads as it was written.
+        let _ = t.k.update(&t.admin, "SpacePost", first_post, obj(json!({"body": "edited"})), None).await;
+        assert_eq!(t.get("SpacePost", first_post).await["body"], json!("Deploy at noon"), "a post is changed by nobody");
         assert_eq!(said["told"], json!(2), "the owner and ben: {said}");
         assert_eq!(
             (
@@ -1083,11 +1100,19 @@ fn files_on_announcements() {
         assert!(t.k.read_file(&ben, file).await.is_err(), "someone outside the space does not");
 
         // Frozen once published; the pin still changes.
-        // Refused, or ignored as a field that cannot change: either way the files are as they were.
-        // (The platform's own read-only rule on the table answers first; the hook's check is a second layer behind it.)
+        // Refused, or ignored as a field that cannot change: either way the files are as they were. Two layers hold this
+        // (the platform's read-only rule on the table, and the hook's check): the assertions read what is stored, so the
+        // test fails when both are out, whatever is answered.
+        let third = stored("third.png", "image/png").await;
+        let file_ids = |doc: Doc| -> Vec<String> { doc["files"].as_array().unwrap().iter().map(|f| f["file"].as_str().unwrap().to_string()).collect() };
+        let before = file_ids(t.get("Announcement", id).await);
+        assert_eq!(before, [pic.clone(), rota.clone()]);
+        let _ = t.k.update(&editor, "Announcement", id, obj(json!({"files": [{"file": pic}, {"file": rota}, {"file": third}]})), None).await;
+        assert_eq!(file_ids(t.get("Announcement", id).await), before, "a file is not added once published");
         let _ = t.k.update(&editor, "Announcement", id, obj(json!({"files": [{"file": rota}]})), None).await;
-        let kept: Vec<String> = t.get("Announcement", id).await["files"].as_array().unwrap().iter().map(|f| f["file"].as_str().unwrap().to_string()).collect();
-        assert_eq!(kept, [pic.clone(), rota.clone()]);
+        assert_eq!(file_ids(t.get("Announcement", id).await), before, "a file is not removed once published");
+        let _ = t.k.update(&editor, "Announcement", id, obj(json!({"files": [{"file": third}, {"file": rota}]})), None).await;
+        assert_eq!(file_ids(t.get("Announcement", id).await), before, "a file is not replaced once published");
         t.k.update(&editor, "Announcement", id, obj(json!({"pinned": true})), None).await.expect("pinned");
     });
 }

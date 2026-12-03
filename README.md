@@ -37,16 +37,16 @@ Intranet gives a company a news page and a place for each team. Editors post ann
 
 | | |
 |---|---|
-| 📦 Version | `0.3.0` |
+| 📦 Version | `0.3.1` |
 | 🧱 Kind | Own interface at `/intranet/` |
 | 🗃️ What it adds | 4 entities (Announcement, Space, Post, and the Newsletter of the Campaigns connector) and 9 child tables (Member, Link, Recipient, Acknowledgement, Audience Rule, Reaction, File, Translation, Newsletter Item) in three packages: `intranet`, `intranet_campaigns`, `intranet_people` |
 | 👥 Roles | 2: Intranet Editor, Intranet Member |
 | 📊 Reports and print formats | none of its own |
 | ⏱️ Upkeep | archives expired announcements, publishes scheduled ones at their time, keeps role and group audiences current |
 | 🔗 Depends on | Ferrum `>=0.4.0, <0.5` |
-| 🤝 Works with | Docs and Drive (a space's pages), Ferrum notifications; Campaigns (newsletters) and People (the directory and department audiences) through their own connector packages |
+| 🤝 Works with | Docs and Drive (a space's pages), Ferrum notifications, Studio (the overview dashboard); Campaigns (newsletters) and People (the directory and department audiences) through their own connector packages |
 | 🌍 Languages | English, Arabic and Hindi (translated by a model, to be reviewed by native speakers) |
-| 🧪 Tests | 2 library tests and 17 scenario tests against a real PostgreSQL (the newsletter against the real Campaigns app, the directory against the real People app), 26 interface tests |
+| 🧪 Tests | 2 library tests and 18 scenario tests against a real PostgreSQL (the newsletter against the real Campaigns app, the directory against the real People app), 26 interface tests |
 | 📄 Licence | AGPL-3.0-only |
 
 ## 📸 Screenshots
@@ -129,6 +129,11 @@ Intranet gives a company a news page and a place for each team. Editors post ann
 - **Members-only spaces** are seen by their owner and members alone, and so is what is announced in them. A member who leaves loses what was announced to the space at once; a person who joins gains it.
 - **Posts and the feed.** A member of a space writes in it (unless its owner closed it to members), people join open spaces and leave them, and the feed lists the posts of the reader's spaces, newest first. A removed post stays with who removed it and why; its text is shown only to those who may remove.
 - **A space's page** shows its posts, links, people and its pages from Drive.
+
+### 📈 The overview dashboard
+
+- **Intranet overview.** A dashboard that arrives with the app once Studio is installed (it shows nothing until then): announcements published this month, announcements waiting to be published, posts this week, active spaces, and charts of announcements by month and by audience and of posts by space.
+- **Each person's own figures.** Every number is read with the viewer's own rights: a member counts only the announcements and spaces they may read. A member's scheduled count is zero and their audience chart holds only what they may read; people with neither role are not told the dashboard exists.
 
 ### 🔐 Who sees what
 
@@ -256,6 +261,7 @@ Notes: 🟡 for Ferrum means a part is there: pages are Docs documents in a fold
 
 ### ✅ Recently shipped
 
+- [x] **0.3.1** An overview dashboard with Studio.
 - [x] **0.3.0** People and Campaigns connectors (directory and department audiences; newsletters); own notification kind with the daily digest, personal data declared, contracts, search; scheduled publishing; audiences by role and group kept current; reactions and comments; posts, joining and a feed in spaces; a space's page with its Drive pages; files and translations on announcements.
 - [x] **0.2.0** Upkeep runs one workspace at a time, on whichever replica is free; needs Ferrum 0.4.0.
 - [x] **0.1.15** Rebuilt on Ferrum-Frontend 06bd1a2 (its start kept); a published announcement's fixed fields refuse a change with a message again.

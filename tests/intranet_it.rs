@@ -103,7 +103,7 @@ async fn boot(slug: &str) -> T {
 
 /// [`boot`], with the newsletter connector installed and a stand-in for Campaigns' topic when `newsletter`.
 async fn boot_with(slug: &str, extras: &[&str]) -> T {
-    let (newsletter, people) = (extras.contains(&"newsletter"), extras.contains(&"people"));
+    let (newsletter, people, studio) = (extras.contains(&"newsletter"), extras.contains(&"people"), extras.contains(&"studio"));
     let url = std::env::var("FERRUM_INTRANET_TEST_DATABASE_URL").unwrap_or_else(|_| "postgres://ferrum:ferrum@localhost:5432/ferrum_intranet_test".into());
     let db = Db::connect(DbConfig { url: url.clone(), max_connections: 16, ..Default::default() }).await.expect("connect");
     sqlx::raw_sql("drop schema if exists vault cascade; drop schema if exists public cascade; create schema public;").execute(&db.pool).await.expect("reset");
@@ -133,9 +133,17 @@ async fn boot_with(slug: &str, extras: &[&str]) -> T {
         packages.extend(ferrum_app_comms::packages().expect("mail packages"));
         packages.extend(ferrum_app_campaigns::packages().expect("campaigns packages").into_iter().filter(|p| p.name() != "campaigns_crm"));
     }
+    if studio {
+        // Studio arrives after the app (installed later), and the app's dashboard with it.
+        packages.extend(ferrum_studio::packages().expect("Studio's packages"));
+    }
     let catalog = Catalog::from_packages(packages).expect("catalog");
     let mut hooks = HookRegistry::default();
     ferrum_domain::register(&mut hooks);
+    if studio {
+        let studio_packages: Vec<String> = ferrum_studio::packages().unwrap().iter().map(|p| p.name().to_string()).collect();
+        hooks.app("studio", &studio_packages, ferrum_studio::register).own("studio", &studio_packages);
+    }
     // As the server registers an app: inside `hooks.app`, which gives it its handle for calling other apps' operations.
     let own: Vec<String> = ferrum_app_intranet::packages().unwrap().iter().map(|p| p.name().to_string()).collect();
     hooks.app("intranet", &own, ferrum_app_intranet::register);
@@ -712,6 +720,14 @@ fn audiences_by_role_and_group() {
 // ───────────────────────────── reactions and comments ─────────────────────────────
 
 /// How many notifications of `kind` `user` holds.
+/// A count taken in the workspace's own transaction: `q` has one parameter, the tenant (`$1`).
+async fn count_rows(t: &T, q: &'static str) -> i64 {
+    let mut tx = t.k.db.tenant_tx(t.tenant).await.unwrap();
+    let n: i64 = sqlx::query_scalar(q).bind(t.tenant).fetch_one(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    n
+}
+
 async fn count_kind(t: &T, user: Uuid, kind: &str) -> i64 {
     let mut tx = t.k.db.tenant_tx(t.tenant).await.unwrap();
     let n = sqlx::query_scalar("select count(*) from notification where tenant_id = $1 and user_id = $2 and kind = $3")
@@ -854,9 +870,18 @@ fn members_post_in_spaces() {
         // may write a post) is a second layer behind them: the proofs take each away alone and both.
         assert!(t.k.insert(&t.admin, "SpacePost", obj(json!({"space": eng.to_string(), "body": "x"}))).await.is_err());
         assert!(t.k.list(&ana, "SpacePost", &ListQuery::default()).await.map(|l| l.rows.is_empty()).unwrap_or(true));
+        // Judged by what is stored, not by what was answered: a layer that drops the write without an error shows here.
+        let stored = count_rows(&t, "select count(*) from e_space_post where tenant_id = $1").await;
+        assert_eq!(stored, 0, "no post exists that the Post action did not write");
 
         // A member posts and the others are told, the author is not.
         let said = space_act(&t, &ana, eng, "post", json!({"body": "Deploy at noon"})).await.expect("posted");
+        let first_post = uid(&said["post"]);
+        let stored = count_rows(&t, "select count(*) from e_space_post where tenant_id = $1").await;
+        assert_eq!(stored, 1, "the action wrote one post");
+        // Nobody changes a post directly, the administrator included: whatever is answered, it reads as it was written.
+        let _ = t.k.update(&t.admin, "SpacePost", first_post, obj(json!({"body": "edited"})), None).await;
+        assert_eq!(t.get("SpacePost", first_post).await["body"], json!("Deploy at noon"), "a post is changed by nobody");
         assert_eq!(said["told"], json!(2), "the owner and ben: {said}");
         assert_eq!(
             (
@@ -1083,11 +1108,19 @@ fn files_on_announcements() {
         assert!(t.k.read_file(&ben, file).await.is_err(), "someone outside the space does not");
 
         // Frozen once published; the pin still changes.
-        // Refused, or ignored as a field that cannot change: either way the files are as they were.
-        // (The platform's own read-only rule on the table answers first; the hook's check is a second layer behind it.)
+        // Refused, or ignored as a field that cannot change: either way the files are as they were. Two layers hold this
+        // (the platform's read-only rule on the table, and the hook's check): the assertions read what is stored, so the
+        // test fails when both are out, whatever is answered.
+        let third = stored("third.png", "image/png").await;
+        let file_ids = |doc: Doc| -> Vec<String> { doc["files"].as_array().unwrap().iter().map(|f| f["file"].as_str().unwrap().to_string()).collect() };
+        let before = file_ids(t.get("Announcement", id).await);
+        assert_eq!(before, [pic.clone(), rota.clone()]);
+        let _ = t.k.update(&editor, "Announcement", id, obj(json!({"files": [{"file": pic}, {"file": rota}, {"file": third}]})), None).await;
+        assert_eq!(file_ids(t.get("Announcement", id).await), before, "a file is not added once published");
         let _ = t.k.update(&editor, "Announcement", id, obj(json!({"files": [{"file": rota}]})), None).await;
-        let kept: Vec<String> = t.get("Announcement", id).await["files"].as_array().unwrap().iter().map(|f| f["file"].as_str().unwrap().to_string()).collect();
-        assert_eq!(kept, [pic.clone(), rota.clone()]);
+        assert_eq!(file_ids(t.get("Announcement", id).await), before, "a file is not removed once published");
+        let _ = t.k.update(&editor, "Announcement", id, obj(json!({"files": [{"file": third}, {"file": rota}]})), None).await;
+        assert_eq!(file_ids(t.get("Announcement", id).await), before, "a file is not replaced once published");
         t.k.update(&editor, "Announcement", id, obj(json!({"pinned": true})), None).await.expect("pinned");
     });
 }
@@ -1311,5 +1344,86 @@ fn without_the_people_connector_there_is_no_directory() {
             "invalid",
             "need the Intranet and People connector",
         );
+    });
+}
+
+// ───────────────────────────── the overview dashboard (S8-A-INT) ─────────────────────────────
+
+#[test]
+fn intranet_items_install_and_show_with_an_editors_rights() {
+    run(async {
+        let t = boot_with("board", &["studio"]).await;
+        let author = t.user("comms@acme.test", &["Intranet Editor"]).await;
+
+        // 1. Data first, all dated now: an open space and a members-only one ben is not in; two published announcements (one
+        // for everyone, one in the members-only space) and one scheduled for tomorrow; three posts, one removed.
+        let eng = id_of(&t.insert(&author, "IntranetSpace", json!({"space_name": "Eng"})).await);
+        let board = id_of(
+            &t.insert(&author, "IntranetSpace", json!({"space_name": "Board", "visibility": "Members", "members": [{"user_email": "ana@acme.test"}]})).await,
+        );
+        let hello = id_of(&t.insert(&author, "Announcement", json!({"title": "Hello all", "body": "x"})).await);
+        t.act(&author, hello, "publish").await.expect("published");
+        let closed = id_of(&t.insert(&author, "Announcement", json!({"title": "Board only", "body": "x", "space": board.to_string()})).await);
+        t.act(&author, closed, "publish").await.expect("published");
+        let later = id_of(&t.insert(&author, "Announcement", json!({"title": "Tomorrow", "body": "x", "publish_at": in_hours(24)})).await);
+        t.act(&author, later, "schedule").await.expect("scheduled");
+        let mut posts = Vec::new();
+        for n in 1..=3 {
+            posts.push(uid(&space_act(&t, &author, eng, "post", json!({"body": format!("Post {n}")})).await.expect("posted")["post"]));
+        }
+        space_act(&t, &author, eng, "remove_post", json!({"post": posts[2].to_string(), "reason": "typo"})).await.expect("removed");
+
+        // 2. Studio arrives, and the dashboard with it: a bad item would fail this install, named.
+        t.k.install_packages(t.tenant, &["studio".into()]).await.expect("Studio arrives, and the dashboard with it");
+
+        // The roles of Studio exist once it is installed.
+        let editor = t.user("boss@acme.test", &["Intranet Editor", "Studio User"]).await;
+        let ben = t.user("ben@acme.test", &["Intranet Member", "Studio User"]).await;
+        let none = t.user("nobody@acme.test", &["Studio User"]).await;
+
+        // 3. Found by its package, as a standard item.
+        let listed = ferrum_studio::builder::list(&t.k, &editor, "Dashboard", None, None, Some("intranet")).await.expect("list");
+        assert_eq!(listed["rows"].as_array().map(Vec::len), Some(1), "the package's dashboard is found by its package: {listed}");
+        assert_eq!((listed["rows"][0]["label"].clone(), listed["rows"][0]["is_standard"].clone()), (json!("Intranet overview"), json!(true)), "{listed}");
+        let dash = uid(&listed["rows"][0]["id"]);
+        let read = |who: Ctx| {
+            let k = t.k.clone();
+            async move {
+                let r = ferrum_studio::builder::dashboard_read(&k, &who, dash, &serde_json::Map::new(), true).await?;
+                Ok::<_, Error>(
+                    r["items"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|i| (i["i"].as_str().unwrap().to_string(), i["widget"].clone()))
+                        .collect::<HashMap<String, Value>>(),
+                )
+            }
+        };
+        let figure = |v: &Value| -> String { v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()) };
+        let rows = |w: &Value| -> Vec<Value> { w["data"]["rows"].as_array().or(w["rows"].as_array()).cloned().unwrap_or_default() };
+
+        // 4. An editor reads everything: two published, one scheduled, two posts (the removed one is not counted), two spaces.
+        let seen = read(editor.clone()).await.expect("an editor opens it");
+        assert_eq!(figure(&seen["published"]["value"]), "2", "{:?}", seen.get("published"));
+        assert_eq!(figure(&seen["scheduled"]["value"]), "1", "{:?}", seen.get("scheduled"));
+        assert_eq!(figure(&seen["posts"]["value"]), "2", "the removed post is not counted: {:?}", seen.get("posts"));
+        assert_eq!(figure(&seen["spaces"]["value"]), "2", "{:?}", seen.get("spaces"));
+        assert_eq!(rows(&seen["by_audience"]).len(), 2, "Everyone 1 and Space members 1: {:?}", seen.get("by_audience"));
+
+        // 5. A member counts only what they may read.
+        let mine = read(ben.clone()).await.expect("a member opens it");
+        assert_eq!(figure(&mine["published"]["value"]), "1", "the members-only space's announcement is not his: {:?}", mine.get("published"));
+        assert_eq!(figure(&mine["spaces"]["value"]), "1", "the members-only space is not his: {:?}", mine.get("spaces"));
+        // The dashboard shows each widget with the viewer's own rights: a member cannot read the scheduled announcement, so the
+        // card counts none (zero, not the editor's one), and the audience chart holds only what a member may read.
+        assert_eq!(figure(&mine["scheduled"]["value"]), "0", "a member does not count what is scheduled: {:?}", mine.get("scheduled"));
+        if let Some(w) = mine.get("by_audience") {
+            assert_eq!(rows(w).len(), 1, "a member's chart holds only the announcement for everyone: {w:?}");
+        }
+
+        // 6. Someone holding none of its roles is not told it exists.
+        let e = ferrum_studio::builder::dashboard_read(&t.k, &none, dash, &serde_json::Map::new(), false).await.expect_err("not shared");
+        assert_eq!(e.code(), "not_found");
     });
 }

@@ -106,7 +106,7 @@ studio:
       source: query
       x_field: space
       spec: {entity: SpacePost, filters: [[removed, "=", false]], group_by: [{field: space}], measures: [{fn: count}],
-             date_range: {field: posted_at, from: start_of_month-2m, to: today}, sort: [{by: "count()", dir: desc}], limit: 10}
+             date_range: {field: posted_at, from: start_of_month-2m, to: today}, sort: [{by: count, dir: desc}], limit: 10}
       sharing: roles
       roles: [{role: Intranet Editor}, {role: Intranet Member}]
   - entity: Dashboard

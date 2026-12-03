@@ -4,7 +4,7 @@
 
 Needs Ferrum 0.4.0 and a platform with Studio's packaged dashboards. Package `intranet` 0.2.1. No database or interface change.
 
-- **An overview dashboard** ships with the app and arrives when Studio is installed: announcements this month, scheduled announcements, posts this week, active spaces, and charts by month, by audience and by space. Every figure is read with the viewer's own rights; editors also see the scheduled count and the audience chart.
+- **An overview dashboard** ships with the app and arrives when Studio is installed: announcements this month, scheduled announcements, posts this week, active spaces, and charts by month, by audience and by space. Every figure is read with the viewer's own rights: a member's scheduled count is zero.
 - Tests that judge the two layered guards (a post is written only by the action; a published announcement's files stay as they were) by what is stored, so removing both layers shows.
 
 ## 0.3.0

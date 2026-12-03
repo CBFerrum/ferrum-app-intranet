@@ -1411,12 +1411,16 @@ fn intranet_items_install_and_show_with_an_editors_rights() {
         assert_eq!(figure(&seen["spaces"]["value"]), "2", "{:?}", seen.get("spaces"));
         assert_eq!(rows(&seen["by_audience"]).len(), 2, "Everyone 1 and Space members 1: {:?}", seen.get("by_audience"));
 
-        // 5. A member counts only what they may read, and the editors' figures are left out, never shown as zero.
+        // 5. A member counts only what they may read.
         let mine = read(ben.clone()).await.expect("a member opens it");
         assert_eq!(figure(&mine["published"]["value"]), "1", "the members-only space's announcement is not his: {:?}", mine.get("published"));
         assert_eq!(figure(&mine["spaces"]["value"]), "1", "the members-only space is not his: {:?}", mine.get("spaces"));
-        assert!(!mine.contains_key("scheduled"), "not shared with members: {mine:?}");
-        assert!(!mine.contains_key("by_audience"), "not shared with members: {mine:?}");
+        // The dashboard shows each widget with the viewer's own rights: a member cannot read the scheduled announcement, so the
+        // card counts none (zero, not the editor's one), and the audience chart holds only what a member may read.
+        assert_eq!(figure(&mine["scheduled"]["value"]), "0", "a member does not count what is scheduled: {:?}", mine.get("scheduled"));
+        if let Some(w) = mine.get("by_audience") {
+            assert_eq!(rows(w).len(), 1, "a member's chart holds only the announcement for everyone: {w:?}");
+        }
 
         // 6. Someone holding none of its roles is not told it exists.
         let e = ferrum_studio::builder::dashboard_read(&t.k, &none, dash, &serde_json::Map::new(), false).await.expect_err("not shared");

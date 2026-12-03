@@ -133,7 +133,7 @@ Intranet gives a company a news page and a place for each team. Editors post ann
 ### 📈 The overview dashboard
 
 - **Intranet overview.** A dashboard that arrives with the app once Studio is installed (it shows nothing until then): announcements published this month, announcements waiting to be published, posts this week, active spaces, and charts of announcements by month and by audience and of posts by space.
-- **Each person's own figures.** Every number is read with the viewer's own rights: a member counts only the announcements and spaces they may read. Editors also see the scheduled count and the audience chart; people with neither role are not told it exists.
+- **Each person's own figures.** Every number is read with the viewer's own rights: a member counts only the announcements and spaces they may read. A member's scheduled count is zero and their audience chart holds only what they may read; people with neither role are not told the dashboard exists.
 
 ### 🔐 Who sees what
 

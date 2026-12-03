@@ -158,7 +158,7 @@ async fn boot_with(slug: &str, extras: &[&str]) -> T {
             ferrum_domain::reports::add_source(source);
         }
     }
-    let settings = KernelSettings::default();
+    let settings = KernelSettings { connection_hosts: if newsletter { vec!["127.0.0.1".into()] } else { vec![] }, ..Default::default() };
     let k = Kernel::boot(db, catalog, hooks, settings, None).await.expect("boot");
     ferrum_domain::maintenance(&k).await.expect("partitions");
     let tenant = k
@@ -1123,6 +1123,13 @@ fn a_newsletter_goes_through_campaigns() {
         let _skip = t.user("skip@acme.test", &["Intranet Member"]).await;
         // Campaigns mails only its contacts, under their consent: the admin, comms and ana are, skip@ is not.
         t.insert(&t.admin, "CommsSettings", json!({"public_url": "https://erp.acme.test/"})).await;
+        // An outgoing account (nothing is sent here: the upkeep of Campaigns does not run).
+        t.insert(
+            &t.admin,
+            "EmailAccount",
+            json!({"account_name": "News", "email_address": "news@acme.test", "display_name": "Acme News", "default_outgoing": true, "smtp_host": "127.0.0.1", "smtp_port": 2525, "smtp_security": "None"}),
+        )
+        .await;
         t.insert(&t.admin, "CampaignSettings", json!({"postal_address": "Acme Ltd\n1 Main Street, Springfield"})).await;
         for e in ["admin@acme.test", "comms@acme.test", "ana@acme.test"] {
             t.insert(&t.admin, "MarketingContact", json!({"email": e})).await;

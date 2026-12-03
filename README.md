@@ -44,7 +44,7 @@ Intranet gives a company a news page and a place for each team. Editors post ann
 | 📊 Reports and print formats | none of its own |
 | ⏱️ Upkeep | archives expired announcements, publishes scheduled ones at their time, keeps role and group audiences current |
 | 🔗 Depends on | Ferrum `>=0.4.0, <0.5` |
-| 🤝 Works with | Docs and Drive (a space's pages), Ferrum notifications; Campaigns (newsletters) and People (the directory and department audiences) through their own connector packages |
+| 🤝 Works with | Docs and Drive (a space's pages), Ferrum notifications, Studio (the overview dashboard); Campaigns (newsletters) and People (the directory and department audiences) through their own connector packages |
 | 🌍 Languages | English, Arabic and Hindi (translated by a model, to be reviewed by native speakers) |
 | 🧪 Tests | 2 library tests and 17 scenario tests against a real PostgreSQL (the newsletter against the real Campaigns app, the directory against the real People app), 26 interface tests |
 | 📄 Licence | AGPL-3.0-only |
@@ -129,6 +129,11 @@ Intranet gives a company a news page and a place for each team. Editors post ann
 - **Members-only spaces** are seen by their owner and members alone, and so is what is announced in them. A member who leaves loses what was announced to the space at once; a person who joins gains it.
 - **Posts and the feed.** A member of a space writes in it (unless its owner closed it to members), people join open spaces and leave them, and the feed lists the posts of the reader's spaces, newest first. A removed post stays with who removed it and why; its text is shown only to those who may remove.
 - **A space's page** shows its posts, links, people and its pages from Drive.
+
+### 📈 The overview dashboard
+
+- **Intranet overview.** A dashboard that arrives with the app once Studio is installed (it shows nothing until then): announcements published this month, announcements waiting to be published, posts this week, active spaces, and charts of announcements by month and by audience and of posts by space.
+- **Each person's own figures.** Every number is read with the viewer's own rights: a member counts only the announcements and spaces they may read. Editors also see the scheduled count and the audience chart; people with neither role are not told it exists.
 
 ### 🔐 Who sees what
 

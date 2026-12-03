@@ -21,6 +21,7 @@ uuid = { version = "1.10", features = ["v4", "v7", "serde"] }
 # The directory and the newsletter call People's and Campaigns' operations through the platform's gate, never its code: the tests register the real
 # app (and the Mail app it sends through) to answer.
 ferrum-app-campaigns = { git = "https://github.com/CBFerrum/ferrum-app-campaigns", branch = "main" }
+ferrum-studio = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 ferrum-app-hr = { git = "https://github.com/CBFerrum/ferrum-app-hr", branch = "main" }
 ferrum-app-comms = { git = "https://github.com/CBFerrum/ferrum-app-comms", branch = "main" }
 # Its tests check that its interface is a release the platform takes.

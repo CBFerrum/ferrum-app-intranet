@@ -1,5 +1,5 @@
 package: intranet
-version: 0.2.0
+version: 0.2.1
 label: Intranet
 description: "Spaces for teams with their pages and links, and announcements to everyone or a space's members, acknowledged where asked"
 depends: [core]
@@ -40,3 +40,87 @@ personal_data:
   - {entity: Announcement, match: reactions.user_email, erase: [reactions]}
   - {entity: SpacePost, match: author, erase: [author, author_name, body]}
   - {entity: SpacePost, match: removed_by, erase: [removed_by]}
+
+# The overview dashboard (S8-A-INT): what was announced, what waits to be published, what members posted. Every figure is
+# read with the viewer's own rights: a member counts only the announcements, posts and spaces they may read.
+studio:
+  - entity: NumberCard
+    name: "Intranet: announcements this month"
+    record:
+      module: intranet
+      format: int
+      spec: {entity: Announcement, filters: [[status, "=", Published]], measures: [{fn: count}],
+             date_range: {field: published_at, from: start_of_month, to: today}, compare: previous_period}
+      sharing: roles
+      roles: [{role: Intranet Editor}, {role: Intranet Member}]
+  - entity: NumberCard
+    name: "Intranet: scheduled announcements"
+    record:
+      module: intranet
+      format: int
+      spec: {entity: Announcement, filters: [[status, "=", Scheduled]], measures: [{fn: count}]}
+      sharing: roles
+      roles: [{role: Intranet Editor}]
+  - entity: NumberCard
+    name: "Intranet: posts this week"
+    record:
+      module: intranet
+      format: int
+      spec: {entity: SpacePost, filters: [[removed, "=", false]], measures: [{fn: count}],
+             date_range: {field: posted_at, from: start_of_week, to: today}, compare: previous_period}
+      sharing: roles
+      roles: [{role: Intranet Editor}, {role: Intranet Member}]
+  - entity: NumberCard
+    name: "Intranet: active spaces"
+    record:
+      module: intranet
+      format: int
+      spec: {entity: IntranetSpace, filters: [[active, "=", true]], measures: [{fn: count}]}
+      sharing: roles
+      roles: [{role: Intranet Editor}, {role: Intranet Member}]
+  - entity: DashboardChart
+    name: "Intranet: announcements by month"
+    record:
+      module: intranet
+      chart_type: bar
+      source: query
+      x_field: month(published_at)
+      spec: {entity: Announcement, group_by: [{field: published_at, bucket: month}], measures: [{fn: count}],
+             date_range: {field: published_at, from: start_of_month-11m, to: today}}
+      sharing: roles
+      roles: [{role: Intranet Editor}, {role: Intranet Member}]
+  - entity: DashboardChart
+    name: "Intranet: announcements by audience"
+    record:
+      module: intranet
+      chart_type: pie
+      source: query
+      spec: {entity: Announcement, filters: [[status, "=", Published]], group_by: [{field: audience}], measures: [{fn: count}]}
+      sharing: roles
+      roles: [{role: Intranet Editor}]
+  - entity: DashboardChart
+    name: "Intranet: posts by space"
+    record:
+      module: intranet
+      chart_type: bar
+      source: query
+      x_field: space
+      spec: {entity: SpacePost, filters: [[removed, "=", false]], group_by: [{field: space}], measures: [{fn: count}],
+             date_range: {field: posted_at, from: start_of_month-2m, to: today}, sort: [{by: "count()", dir: desc}], limit: 10}
+      sharing: roles
+      roles: [{role: Intranet Editor}, {role: Intranet Member}]
+  - entity: Dashboard
+    name: "Intranet overview"
+    record:
+      module: intranet
+      refresh_interval: 300
+      layout:
+        - {i: published, x: 0, y: 0, w: 3, h: 2, type: card, card: "Intranet: announcements this month"}
+        - {i: scheduled, x: 3, y: 0, w: 3, h: 2, type: card, card: "Intranet: scheduled announcements"}
+        - {i: posts, x: 6, y: 0, w: 3, h: 2, type: card, card: "Intranet: posts this week"}
+        - {i: spaces, x: 9, y: 0, w: 3, h: 2, type: card, card: "Intranet: active spaces"}
+        - {i: by_month, x: 0, y: 2, w: 6, h: 4, type: chart, chart: "Intranet: announcements by month"}
+        - {i: by_audience, x: 6, y: 2, w: 3, h: 4, type: chart, chart: "Intranet: announcements by audience"}
+        - {i: by_space, x: 9, y: 2, w: 3, h: 4, type: chart, chart: "Intranet: posts by space"}
+      sharing: roles
+      roles: [{role: Intranet Editor}, {role: Intranet Member}]

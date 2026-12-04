@@ -7,13 +7,13 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-0.3.0-7c3aed?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.1-7c3aed?style=flat-square)](CHANGELOG.md)
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue?style=flat-square)](LICENSE)
 [![Ferrum platform](https://img.shields.io/badge/runs%20on-Ferrum-2f5bea?style=flat-square)](https://github.com/CBFerrum/Ferrum)
 ![Rust](https://img.shields.io/badge/Rust-server-b7410e?style=flat-square&logo=rust)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-data-336791?style=flat-square&logo=postgresql&logoColor=white)
 ![React](https://img.shields.io/badge/React-TypeScript-0ea5e9?style=flat-square&logo=react&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-3%20Rust%20%2B%204%20UI-16a34a?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-20%20Rust%20%2B%2026%20UI-16a34a?style=flat-square)
 
 ### Share company news with everyone or one team, and know who has read what they must.
 
@@ -206,7 +206,7 @@ Roles are in [Who sees what](#-who-sees-what). The app has no reports or print f
 | Campaigns | A newsletter of chosen announcements, sent with `campaigns.marketing_topic.send_issue` once per newsletter | Campaigns 0.8 or later and the package `intranet_campaigns` |
 | People (HR) | The directory (asked as the reader) and audiences by department, branch or designation (asked as the system), through `hr.company.people` | HR 0.25.3 or later and the package `intranet_people` |
 | Ferrum notifications | In-app notices when an announcement is published | Nothing extra |
-| Ferrum's assistant and MCP | The records are available to AI agents under each person's rights | Nothing extra |
+| Ferrum's assistant and MCP | The records are available to agents over MCP under each person's rights; every action declares what an agent may do with it | Nothing extra |
 
 ## 📊 How it compares
 
@@ -261,7 +261,7 @@ Notes: 🟡 for Ferrum means a part is there: pages are Docs documents in a fold
 
 ### ✅ Recently shipped
 
-- [x] **0.3.1** An overview dashboard with Studio.
+- [x] **0.3.1** An overview dashboard with Studio: announcements this month, scheduled announcements, posts this week, active spaces, and charts by month, audience and space, each read with the viewer's own rights.
 - [x] **0.3.0** People and Campaigns connectors (directory and department audiences; newsletters); own notification kind with the daily digest, personal data declared, contracts, search; scheduled publishing; audiences by role and group kept current; reactions and comments; posts, joining and a feed in spaces; a space's page with its Drive pages; files and translations on announcements.
 - [x] **0.2.0** Upkeep runs one workspace at a time, on whichever replica is free; needs Ferrum 0.4.0.
 - [x] **0.1.15** Rebuilt on Ferrum-Frontend 06bd1a2 (its start kept); a published announcement's fixed fields refuse a change with a message again.
